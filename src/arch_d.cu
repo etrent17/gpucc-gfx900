@@ -6050,7 +6050,7 @@ void gpu_run_backend_arch_d(
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
                     d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
-                    (single_worker && getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
+                    (getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
                     (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u,
                     getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u);
             } else {
@@ -6061,7 +6061,7 @@ void gpu_run_backend_arch_d(
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
                     d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
-                    (single_worker && getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
+                    (getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
                     (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u,
                     getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u);
             }
