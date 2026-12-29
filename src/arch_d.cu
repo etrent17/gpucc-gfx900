@@ -5729,6 +5729,7 @@ void gpu_run_backend_arch_d(
 
     // Multi-warp-per-block (2 warps/block x 8-10 blocks/SM = 16-20 warps/SM across 82 SMs!)
     // Always set SMEM carveout >= 50% (64KB SMEM / 64KB L1D) before ParseIR (immune to ArchDPool::release_all() -> init_events() reset!)
+#ifndef GPUCC_USE_HIP
     int parse_carveout = 50;
     if (const char* cv_env = getenv("GPUCC_PARSE_CARVEOUT")) {
         int v = atoi(cv_env);
@@ -5738,6 +5739,7 @@ void gpu_run_backend_arch_d(
                          cudaFuncAttributePreferredSharedMemoryCarveout, parse_carveout);
     cudaFuncSetAttribute((const void*)k_arch_d_parse_to_ir<true, true>,
                          cudaFuncAttributePreferredSharedMemoryCarveout, parse_carveout);
+#endif
     uint32_t parse_wps = 20u;
     if (const char* wps_env = getenv("GPUCC_PARSE_WPS")) {
         int v = atoi(wps_env);
@@ -6079,8 +6081,8 @@ void gpu_run_backend_arch_d(
             CUDA_CHECK(cudaEventElapsedTime(&mst, pe_main, pe_st));     // Stitch + ICF verify
             CUDA_CHECK(cudaEventElapsedTime(&mpr, pe_st, P.ev1));       // Post-IR prune
         }
-        cudaEventDestroy(pe_plan); cudaEventDestroy(pe_skel);
-        cudaEventDestroy(pe_main); cudaEventDestroy(pe_st);
+        CUDA_CHECK(cudaEventDestroy(pe_plan)); CUDA_CHECK(cudaEventDestroy(pe_skel));
+        CUDA_CHECK(cudaEventDestroy(pe_main)); CUDA_CHECK(cudaEventDestroy(pe_st));
         ParseTraceRec pt{};
         CUDA_CHECK(cudaMemcpy(&pt, d_ptr, sizeof(ParseTraceRec), cudaMemcpyDeviceToHost));
         char fnm[96] = "?";
@@ -6361,8 +6363,8 @@ void gpu_run_backend_arch_d(
 
     cudaEvent_t ee_0, ee_1, ee_2, ee_3, ee_4;
     if (tr) {
-        cudaEventCreate(&ee_0); cudaEventCreate(&ee_1); cudaEventCreate(&ee_2);
-        cudaEventCreate(&ee_3); cudaEventCreate(&ee_4);
+        CUDA_CHECK(cudaEventCreate(&ee_0)); CUDA_CHECK(cudaEventCreate(&ee_1)); CUDA_CHECK(cudaEventCreate(&ee_2));
+        CUDA_CHECK(cudaEventCreate(&ee_3)); CUDA_CHECK(cudaEventCreate(&ee_4));
     }
     CUDA_CHECK(cudaEventRecord(P.ev0));
     if (tr) CUDA_CHECK(cudaEventRecord(ee_0));
@@ -6393,15 +6395,15 @@ void gpu_run_backend_arch_d(
     prof.gpu_elf_build_ms = fms;
     if (tr) {
         float e1=0, e2=0, e3=0, e4=0;
-        cudaEventElapsedTime(&e1, ee_0, ee_1);
-        cudaEventElapsedTime(&e2, ee_1, ee_2);
-        cudaEventElapsedTime(&e3, ee_2, ee_3);
-        cudaEventElapsedTime(&e4, ee_3, ee_4);
+        CUDA_CHECK(cudaEventElapsedTime(&e1, ee_0, ee_1));
+        CUDA_CHECK(cudaEventElapsedTime(&e2, ee_1, ee_2));
+        CUDA_CHECK(cudaEventElapsedTime(&e3, ee_2, ee_3));
+        CUDA_CHECK(cudaEventElapsedTime(&e4, ee_3, ee_4));
         fprintf(stderr, "[TRACE] ELF done (%.2fms [layout=%.2f scan+zero=%.2f emitMeta=%.2f emitFuncs=%.2f] elf_bytes=%.2fMB)\n",
                 fms, e1, e2, e3, e4, total_elf_bytes / (1024.0 * 1024.0));
         fflush(stderr);
-        cudaEventDestroy(ee_0); cudaEventDestroy(ee_1); cudaEventDestroy(ee_2);
-        cudaEventDestroy(ee_3); cudaEventDestroy(ee_4);
+        CUDA_CHECK(cudaEventDestroy(ee_0)); CUDA_CHECK(cudaEventDestroy(ee_1)); CUDA_CHECK(cudaEventDestroy(ee_2));
+        CUDA_CHECK(cudaEventDestroy(ee_3)); CUDA_CHECK(cudaEventDestroy(ee_4));
     }
 
     // Fast D2H (joins background cudaMallocHost if overlapped with GPU kernels -> 24.9 GB/s PCIe Gen4!)
