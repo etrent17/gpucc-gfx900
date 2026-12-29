@@ -4222,6 +4222,13 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         return;
     }
 
+    // Diagnostic: keep requested grid resident but permit only one logical worker to
+    // enter any Phase-1 scheduler/shared-state path.
+    if (par_phase == 1u && debug_bulk_worker != UINT32_MAX && wid != debug_bulk_worker) {
+        if (debug_sched) printf("[PARSE-SCHED] phase1-worker-idle wid=%u selected=%u\\n", wid, debug_bulk_worker);
+        return;
+    }
+
     // Phase 1: FUSED Skeletons + Solo-SM Heavy Funcs + Dynamic Chunks + Bulk across ALL 82 SMs AT t=0!
     // Eliminates the entire serial `skel` barrier (~7-10ms/wave)!
     uint32_t smid = 0u;
@@ -4343,10 +4350,6 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
             }
         }
         // 4. Bulk functions!
-        if (debug_bulk_worker != UINT32_MAX && wid != debug_bulk_worker) {
-            if (debug_sched) printf("[PARSE-SCHED] bulk-worker-idle wid=%u selected=%u\\n", wid, debug_bulk_worker);
-            break;
-        }
         uint32_t* bulk_lock = (debug_serialize_bulk && d_sm_heavy) ? (d_sm_heavy + 261u) : nullptr;
         if (bulk_lock) {
             while (atomicCAS(bulk_lock, 0u, 1u) != 0u) __nanosleep(256u);
