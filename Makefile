@@ -1,3 +1,4 @@
+BACKEND ?= cuda
 CC := gcc
 NVCC := nvcc
 GPU_ARCH ?= $(shell nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | tr -d '.' | sed 's/^/sm_/' | grep -E '^sm_[0-9]+$$' || echo sm_75)
@@ -5,7 +6,12 @@ NVCC_FLAGS := -O2 --ptxas-options=-O1 -arch=$(GPU_ARCH) -std=c++17
 
 OBJS := build/frontend.o build/arch_abc.o build/arch_d.o build/main.o
 
+ifeq ($(BACKEND),cuda)
 all: build/gpucc build/gpucc-client
+else
+all:
+	@echo "Full GPUCC build is not yet supported for BACKEND=$(BACKEND)" >&2; exit 1
+endif
 
 build:
 	mkdir -p build
@@ -13,16 +19,16 @@ build:
 build/gpucc-client: src/gpucc_client.c | build
 	$(CC) -O2 -Wall -Wextra $< -o $@
 
-build/frontend.o: src/frontend.cu src/common.cuh src/compiler_api.hpp src/gpu_preprocess.cuh src/gpu_lexer.cuh src/gpu_struct_index.cuh | build
+build/frontend.o: src/frontend.cu src/common.cuh src/token_kind.cuh src/compiler_api.hpp src/gpu_preprocess.cuh src/gpu_lexer.cuh src/gpu_struct_index.cuh src/brace_kernel.cuh src/gpu_runtime.cuh | build
 	$(NVCC) -O3 --ptxas-options=-O3 -arch=$(GPU_ARCH) -std=c++17 -c $< -o $@
 
-build/arch_abc.o: src/arch_abc.cu src/common.cuh src/compiler_api.hpp src/gpu_x86_enc.cuh src/gpu_types.cuh src/gpu_decl_pass.cuh src/gpu_func_codegen.cuh src/gpu_elf.cuh | build
+build/arch_abc.o: src/arch_abc.cu src/common.cuh src/token_kind.cuh src/compiler_api.hpp src/gpu_x86_enc.cuh src/gpu_types.cuh src/gpu_decl_pass.cuh src/gpu_func_codegen.cuh src/gpu_elf.cuh | build
 	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
 
-build/arch_d.o: src/arch_d.cu src/common.cuh src/compiler_api.hpp src/gpu_x86_enc.cuh src/gpu_types.cuh src/gpu_decl_pass.cuh src/gpu_func_codegen.cuh src/gpu_ir.cuh src/gpu_parse_lean.cuh src/gpu_elf.cuh src/host_asm_emit.hpp src/host_mini_x86_asm.hpp src/host_elf_merge.hpp | build
+build/arch_d.o: src/arch_d.cu src/common.cuh src/token_kind.cuh src/compiler_api.hpp src/gpu_x86_enc.cuh src/gpu_types.cuh src/gpu_decl_pass.cuh src/gpu_func_codegen.cuh src/gpu_ir.cuh src/gpu_parse_lean.cuh src/gpu_elf.cuh src/host_asm_emit.hpp src/host_mini_x86_asm.hpp src/host_elf_merge.hpp | build
 	$(NVCC) -O3 -Xcompiler -O3,-mavx2 --ptxas-options=-O2 -arch=$(GPU_ARCH) -std=c++17 -c $< -o $@
 
-build/main.o: src/main.cu src/common.cuh src/compiler_api.hpp src/host_vfs.hpp | build
+build/main.o: src/main.cu src/common.cuh src/token_kind.cuh src/compiler_api.hpp src/host_vfs.hpp | build
 	$(NVCC) -O3 -Xcompiler -O3,-mavx2 --ptxas-options=-O1 -arch=$(GPU_ARCH) -std=c++17 -c $< -o $@
 
 build/gpucc: $(OBJS)
@@ -41,3 +47,11 @@ clean:
 	rm -f build/*.o build/gpucc build/gpucc-client build/test_*
 
 .PHONY: all test clean
+
+.PHONY: hip-smoke runtime-test kernel-test
+hip-smoke:
+	$(MAKE) -f tests/hip-smoke.mk hip-smoke GPU_ARCH=$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900)
+runtime-test:
+	$(MAKE) -f tests/gpu-runtime.mk runtime-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+kernel-test:
+	$(MAKE) -f tests/brace-kernel.mk kernel-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
