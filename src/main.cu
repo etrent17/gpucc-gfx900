@@ -799,6 +799,12 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
             case ARCH_A_TU_THREAD:   gpu_run_backend_arch_a(ts, d_tus, w_count, wp, obj_out); break;
             case ARCH_B_TU_WARP:     gpu_run_backend_arch_b(ts, d_tus, w_count, wp, obj_out); break;
             case ARCH_C_FUNC_DIRECT: gpu_run_backend_arch_c(ts, d_tus, w_count, wp, obj_out); break;
+#else
+            case ARCH_A_TU_THREAD:
+            case ARCH_B_TU_WARP:
+            case ARCH_C_FUNC_DIRECT:
+                fprintf(stderr, "gpucc-gfx900: only Architecture D is supported on HIP\n");
+                std::exit(EXIT_FAILURE);
 #endif
             case ARCH_D_IR_PIPELINE: gpu_run_backend_arch_d(ts, d_tus, w_count, wp, obj_out, opt.compile_flags,
                                                             (active_pch && active_pch->num_pchs) ? active_pch : nullptr, d_tu_pch_id); break;
