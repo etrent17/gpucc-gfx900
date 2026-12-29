@@ -71,12 +71,17 @@ Acceptance is focused, not full C99/GNU-C conformance, daemon validation, large-
 
 ## Roadmap
 
-Stages 1–4: toolchain, runtime, integrated frontend and production backend functional acceptance complete. Next: broader language conformance, real codebases, resource/occupancy tuning and reproducible performance benchmarks.
+Stages 1–4 established the toolchain, runtime, integrated frontend and production backend as functionally accepted. That gate is not the same as a shippable release, and the gap is now tracked explicitly rather than implied.
+
+The active delivery path is **[docs/gfx900-mvr-plan.md](docs/gfx900-mvr-plan.md)**, the Minimum Viable Release plan. It records the fourteen release blockers found by auditing the tree against release criteria — including missing version identity, silently incomplete objects when a function fails, installed binaries that cannot resolve their builtin headers, and unpreserved upstream attribution — together with the pinned toolchain and libc header surface, the measured size and VRAM limits, the documentation set, and the fifteen release validation gates.
+
+Stage 5 work — broader language conformance, real-codebase integration, daemon re-validation, and occupancy and performance tuning — follows the MVR and is deliberately outside the 0.1 scope.
 
 ## Upstream credit and documentation
 
 The original GPUCC compiler algorithms, architecture, CUDA implementation and original benchmarks are upstream work. Retained CUDA source and documentation are reference material, not a supported build path or AMD performance evidence.
 
+- [Minimum viable release plan](docs/gfx900-mvr-plan.md)
 - [Port status](docs/gfx900-port-status.md)
 - [Stage 4 host-driver audit](docs/gfx900-stage4-full-host-port-audit.md)
 - [Port plan](docs/amd-gfx900-port-plan.md)
