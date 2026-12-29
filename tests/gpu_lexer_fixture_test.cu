@@ -10,7 +10,8 @@ int main() {
     namespace rt=gpu_runtime;
     GPU_CHECK(rt::set_device(0));
     const char source[]="int answer = ((40) + 2);\n";
-    const uint32_t text_n=(uint32_t)std::strlen(source);\n    const uint32_t n=text_n+1; // production preprocessor buffer includes a NUL TU separator
+    const uint32_t text_n=(uint32_t)std::strlen(source);
+    const uint32_t n=text_n+1; // production preprocessor buffer includes a NUL TU separator
 
     TokenStreamSoA ts{};
     ts.src_size=n;
@@ -47,7 +48,17 @@ int main() {
     const size_t m=ts.total_tokens<exp.size()?ts.total_tokens:exp.size();
     for(size_t i=0;i<m;++i){
         std::string text;
-        if(exp[i].kind==TK_EOF) {\n            if(off[i]!=text_n || len[i]!=1) { std::fprintf(stderr,"FAIL: EOF range off=%u len=%u expected off=%u len=1\\n",off[i],len[i],text_n); ok=false; }\n        } else if(off[i]+len[i]<=text_n) text.assign(source+off[i],len[i]); else {std::fprintf(stderr,"FAIL: token %zu range off=%u len=%u src=%u\n",i,off[i],len[i],n);ok=false;}
+        if(exp[i].kind==TK_EOF) {
+            if(off[i]!=text_n || len[i]!=1) {
+                std::fprintf(stderr,"FAIL: EOF range off=%u len=%u expected off=%u len=1\n",off[i],len[i],text_n);
+                ok=false;
+            }
+        } else if(off[i]+len[i]<=text_n) {
+            text.assign(source+off[i],len[i]);
+        } else {
+            std::fprintf(stderr,"FAIL: token %zu range off=%u len=%u src=%u\n",i,off[i],len[i],n);
+            ok=false;
+        }
         if(kind[i]!=(uint8_t)exp[i].kind||text!=exp[i].text||flags[i]!=0||(exp[i].check_val&&val[i]!=exp[i].val)){
             std::fprintf(stderr,"FAIL: token %zu kind=%u/%u text='%s'/'%s' off=%u len=%u val=%llu flags=%u\n",i,(unsigned)kind[i],(unsigned)exp[i].kind,text.c_str(),exp[i].text,off[i],len[i],(unsigned long long)val[i],(unsigned)flags[i]);ok=false;
         }
