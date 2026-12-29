@@ -20,6 +20,18 @@ inline Error device_count(int* n) { return hipGetDeviceCount(n); }
 inline Error set_device(int n) { return hipSetDevice(n); }
 inline Error properties(DeviceProperties* p,int n) { return hipGetDeviceProperties(p,n); }
 inline const char* error_string(Error e) { return hipGetErrorString(e); }
+using Event = hipEvent_t;
+inline constexpr auto device_to_device = hipMemcpyDeviceToDevice;
+inline Error current_device(int* n) { return hipGetDevice(n); }
+template<class T> inline Error allocate_host(T** p, size_t n) { return hipHostMalloc(reinterpret_cast<void**>(p),n); }
+inline Error release_host(void* p) { return hipHostFree(p); }
+inline Error event_create(Event* e) { return hipEventCreate(e); }
+inline Error event_record(Event e) { return hipEventRecord(e,0); }
+inline Error event_synchronize(Event e) { return hipEventSynchronize(e); }
+inline Error event_elapsed(float* ms, Event a, Event b) { return hipEventElapsedTime(ms,a,b); }
+inline Error event_destroy(Event e) { return hipEventDestroy(e); }
+template<class K> inline Error prefer_shared(K kernel, int percent) { (void)kernel; (void)percent; return success; }
+
 }
 #else
 #include <cuda_runtime.h>
@@ -39,6 +51,18 @@ inline Error device_count(int* n) { return cudaGetDeviceCount(n); }
 inline Error set_device(int n) { return cudaSetDevice(n); }
 inline Error properties(DeviceProperties* p,int n) { return cudaGetDeviceProperties(p,n); }
 inline const char* error_string(Error e) { return cudaGetErrorString(e); }
+using Event = cudaEvent_t;
+inline constexpr auto device_to_device = cudaMemcpyDeviceToDevice;
+inline Error current_device(int* n) { return cudaGetDevice(n); }
+template<class T> inline Error allocate_host(T** p, size_t n) { return cudaMallocHost(reinterpret_cast<void**>(p),n); }
+inline Error release_host(void* p) { return cudaFreeHost(p); }
+inline Error event_create(Event* e) { return cudaEventCreate(e); }
+inline Error event_record(Event e) { return cudaEventRecord(e,0); }
+inline Error event_synchronize(Event e) { return cudaEventSynchronize(e); }
+inline Error event_elapsed(float* ms, Event a, Event b) { return cudaEventElapsedTime(ms,a,b); }
+inline Error event_destroy(Event e) { return cudaEventDestroy(e); }
+template<class K> inline Error prefer_shared(K kernel, int percent) { return cudaFuncSetAttribute((const void*)kernel,cudaFuncAttributePreferredSharedMemoryCarveout,percent); }
+
 }
 #endif
 

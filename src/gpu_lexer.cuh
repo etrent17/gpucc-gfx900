@@ -1,6 +1,6 @@
 #pragma once
 #include "common.cuh"
-#include <cub/cub.cuh>
+#include "gpu_scan.cuh"
 
 // ============================================================
 // Data-Parallel 9-State Lexical DFA Monoid Prefix Scan
@@ -974,37 +974,37 @@ struct LexDevBuf {
         size_t bytes = count * sizeof(T);
         if (bytes == 0) bytes = 16;
         if (bytes > cap) {
-            if (ptr) CUDA_CHECK(cudaFree(ptr));
-            CUDA_CHECK(cudaMalloc(&ptr, bytes));
+            if (ptr) GPU_CHECK(gpu_runtime::release(ptr));
+            GPU_CHECK(gpu_runtime::allocate(&ptr, bytes));
             cap = bytes;
         }
         return (T*)ptr;
     }
-    void release() { if (ptr) { cudaFree(ptr); ptr = nullptr; cap = 0; } }
+    void release() { if (ptr) { GPU_CHECK(gpu_runtime::release(ptr)); ptr = nullptr; cap = 0; } }
 };
 
 struct GpuLexCache {
     LexDevBuf chunk_trans, chunk_prefix, chunk_starts, chunk_counts, chunk_offsets, cub_tmp;
-    cudaEvent_t e0 = nullptr, e1 = nullptr, e2 = nullptr;
+    gpu_runtime::Event e0 = nullptr, e1 = nullptr, e2 = nullptr;
     void init_events() {
         if (!e0) {
-            CUDA_CHECK(cudaEventCreate(&e0));
-            cudaFuncSetAttribute(k_dfa_chunk_reduce, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+            GPU_CHECK(gpu_runtime::event_create(&e0));
+            GPU_CHECK(gpu_runtime::prefer_shared(k_dfa_chunk_reduce, 100));
             gpu_prefer_max_l1(k_lex_find_starts);
             gpu_prefer_max_l1(k_lex_count_chunks);
             gpu_prefer_max_l1(k_lex_classify_tokens);
             // 9.2KB SMEM -> 100KB SMEM carveout gives 10 blocks/SM * 4 warps = 40 warps/SM!
-            cudaFuncSetAttribute(k_lex_emit_chunks, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+            GPU_CHECK(gpu_runtime::prefer_shared(k_lex_emit_chunks, 100));
         }
-        if (!e1) CUDA_CHECK(cudaEventCreate(&e1));
-        if (!e2) CUDA_CHECK(cudaEventCreate(&e2));
+        if (!e1) GPU_CHECK(gpu_runtime::event_create(&e1));
+        if (!e2) GPU_CHECK(gpu_runtime::event_create(&e2));
     }
     void release_all() {
         chunk_trans.release(); chunk_prefix.release(); chunk_starts.release();
         chunk_counts.release(); chunk_offsets.release(); cub_tmp.release();
-        if (e0) { cudaEventDestroy(e0); e0 = nullptr; }
-        if (e1) { cudaEventDestroy(e1); e1 = nullptr; }
-        if (e2) { cudaEventDestroy(e2); e2 = nullptr; }
+        if (e0) { GPU_CHECK(gpu_runtime::event_destroy(e0)); e0 = nullptr; }
+        if (e1) { GPU_CHECK(gpu_runtime::event_destroy(e1)); e1 = nullptr; }
+        if (e2) { GPU_CHECK(gpu_runtime::event_destroy(e2)); e2 = nullptr; }
     }
 };
 static GpuLexCache g_lex_cache;
@@ -1032,82 +1032,82 @@ inline void run_gpu_data_parallel_lexer(
     // Query CUB temp storage sizes
     size_t temp_bytes_dfa = 0, temp_bytes_sum = 0;
     DfaComposeOp compose_op;
-    CUDA_CHECK(cub::DeviceScan::ExclusiveScan(nullptr, temp_bytes_dfa, d_chunk_trans, d_chunk_prefix, compose_op, DFA_IDENTITY, num_chunks));
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, temp_bytes_sum, d_chunk_counts, d_chunk_offsets, num_chunks + 1));
+    GPU_CHECK(gpu_scan::exclusive_scan(nullptr, temp_bytes_dfa, d_chunk_trans, d_chunk_prefix, compose_op, DFA_IDENTITY, num_chunks));
+    GPU_CHECK(gpu_scan::exclusive_sum(nullptr, temp_bytes_sum, d_chunk_counts, d_chunk_offsets, num_chunks + 1));
     size_t temp_bytes = (temp_bytes_dfa > temp_bytes_sum) ? temp_bytes_dfa : temp_bytes_sum;
     void* d_temp = L.cub_tmp.ensure<uint8_t>(temp_bytes + 16);
 
     uint32_t grid  = (num_chunks + 255) / 256;
     uint32_t bgrid = (num_chunks + LEX_BLOCK - 1) / LEX_BLOCK;
 
-    CUDA_CHECK(cudaEventRecord(L.e0));
+    GPU_CHECK(gpu_runtime::event_record(L.e0));
     // Stage 2a: Bank-conflict-free 4B-unpack 32B DFA Monoid Prefix Scan -> 48-warp safe-starts!
     k_dfa_chunk_reduce<<<bgrid, LEX_BLOCK>>>(ts.d_src, n, d_chunk_trans, num_chunks);
-    CUDA_CHECK(cub::DeviceScan::ExclusiveScan(d_temp, temp_bytes_dfa, d_chunk_trans, d_chunk_prefix, compose_op, DFA_IDENTITY, num_chunks));
+    GPU_CHECK(gpu_scan::exclusive_scan(d_temp, temp_bytes_dfa, d_chunk_trans, d_chunk_prefix, compose_op, DFA_IDENTITY, num_chunks));
     k_lex_find_starts<<<grid, 256>>>(ts.d_src, n, d_chunk_prefix, d_chunk_starts, num_chunks);
-    CUDA_CHECK(cudaEventRecord(L.e1));
+    GPU_CHECK(gpu_runtime::event_record(L.e1));
 
     bool tr_lex = (getenv("GPUCC_TRACE") != nullptr);
-    cudaEvent_t el_c = nullptr, el_s = nullptr, el_e = nullptr;
-    if (tr_lex) { cudaEventCreate(&el_c); cudaEventCreate(&el_s); cudaEventCreate(&el_e); }
+    gpu_runtime::Event el_c = nullptr, el_s = nullptr, el_e = nullptr;
+    if (tr_lex) { GPU_CHECK(gpu_runtime::event_create(&el_c)); GPU_CHECK(gpu_runtime::event_create(&el_s)); GPU_CHECK(gpu_runtime::event_create(&el_e)); }
 
     // Stage 2b: Parallel Chunk Count -> Prefix Sum -> SMEM-Coalesced Emit -> Early-Exit 48-Warp Classifier
     k_lex_count_chunks<<<grid, 256>>>(ts.d_src, n, d_chunk_starts, d_chunk_counts, num_chunks);
-    if (tr_lex) cudaEventRecord(el_c);
-    CUDA_CHECK(cudaMemset(d_chunk_counts + num_chunks, 0, sizeof(uint32_t)));
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_temp, temp_bytes_sum, d_chunk_counts, d_chunk_offsets, num_chunks + 1));
-    if (tr_lex) cudaEventRecord(el_s);
+    if (tr_lex) GPU_CHECK(gpu_runtime::event_record(el_c));
+    GPU_CHECK(gpu_runtime::clear(d_chunk_counts + num_chunks, 0, sizeof(uint32_t)));
+    GPU_CHECK(gpu_scan::exclusive_sum(d_temp, temp_bytes_sum, d_chunk_counts, d_chunk_offsets, num_chunks + 1));
+    if (tr_lex) GPU_CHECK(gpu_runtime::event_record(el_s));
 
     uint32_t total_tokens = 0;
-    CUDA_CHECK(cudaMemcpy(&total_tokens, d_chunk_offsets + num_chunks, sizeof(uint32_t), cudaMemcpyDeviceToHost));
+    GPU_CHECK(gpu_runtime::copy(&total_tokens, d_chunk_offsets + num_chunks, sizeof(uint32_t), gpu_runtime::device_to_host));
     ts.total_tokens = total_tokens;
 
     if (total_tokens > ts.cap_tokens) {
-        if (ts.d_kind) cudaFree(ts.d_kind);
-        if (ts.d_off) cudaFree(ts.d_off);
-        if (ts.d_len) cudaFree(ts.d_len);
-        if (ts.d_val) cudaFree(ts.d_val);
-        if (ts.d_flags) cudaFree(ts.d_flags);
-        if (ts.d_match) cudaFree(ts.d_match);
-        if (ts.d_depth) cudaFree(ts.d_depth);
-        if (ts.d_line) cudaFree(ts.d_line);
+        if (ts.d_kind) GPU_CHECK(gpu_runtime::release(ts.d_kind));
+        if (ts.d_off) GPU_CHECK(gpu_runtime::release(ts.d_off));
+        if (ts.d_len) GPU_CHECK(gpu_runtime::release(ts.d_len));
+        if (ts.d_val) GPU_CHECK(gpu_runtime::release(ts.d_val));
+        if (ts.d_flags) GPU_CHECK(gpu_runtime::release(ts.d_flags));
+        if (ts.d_match) GPU_CHECK(gpu_runtime::release(ts.d_match));
+        if (ts.d_depth) GPU_CHECK(gpu_runtime::release(ts.d_depth));
+        if (ts.d_line) GPU_CHECK(gpu_runtime::release(ts.d_line));
         // Allocate 12.5% headroom so subsequent waves NEVER reallocate TokenStreamSoA!
         ts.cap_tokens = total_tokens + (total_tokens >> 3) + 65536u;
-        CUDA_CHECK(cudaMalloc(&ts.d_kind,  sizeof(uint8_t)  * ts.cap_tokens));
-        CUDA_CHECK(cudaMalloc(&ts.d_off,   sizeof(uint32_t) * ts.cap_tokens));
-        CUDA_CHECK(cudaMalloc(&ts.d_len,   sizeof(uint32_t) * ts.cap_tokens));
-        CUDA_CHECK(cudaMalloc(&ts.d_val,   sizeof(uint64_t) * ts.cap_tokens));
-        CUDA_CHECK(cudaMalloc(&ts.d_flags, sizeof(uint16_t) * ts.cap_tokens));
-        CUDA_CHECK(cudaMalloc(&ts.d_match, sizeof(uint32_t) * ts.cap_tokens));
-        CUDA_CHECK(cudaMalloc(&ts.d_depth, sizeof(int32_t)  * ts.cap_tokens));
+        GPU_CHECK(gpu_runtime::allocate(&ts.d_kind,  sizeof(uint8_t)  * ts.cap_tokens));
+        GPU_CHECK(gpu_runtime::allocate(&ts.d_off,   sizeof(uint32_t) * ts.cap_tokens));
+        GPU_CHECK(gpu_runtime::allocate(&ts.d_len,   sizeof(uint32_t) * ts.cap_tokens));
+        GPU_CHECK(gpu_runtime::allocate(&ts.d_val,   sizeof(uint64_t) * ts.cap_tokens));
+        GPU_CHECK(gpu_runtime::allocate(&ts.d_flags, sizeof(uint16_t) * ts.cap_tokens));
+        GPU_CHECK(gpu_runtime::allocate(&ts.d_match, sizeof(uint32_t) * ts.cap_tokens));
+        GPU_CHECK(gpu_runtime::allocate(&ts.d_depth, sizeof(int32_t)  * ts.cap_tokens));
         ts.d_line = nullptr; // unused (saves ~400MB/wave on Linux!)
     }
 
     if (total_tokens > 0) {
         k_lex_emit_chunks<<<bgrid, LEX_BLOCK>>>(ts.d_src, n, d_chunk_starts, d_chunk_offsets, num_chunks,
                                                 ts.d_kind, ts.d_off, ts.d_len, ts.d_flags);
-        if (tr_lex) cudaEventRecord(el_e);
+        if (tr_lex) GPU_CHECK(gpu_runtime::event_record(el_e));
         uint32_t tgrid = (total_tokens + 255) / 256;
         k_lex_classify_tokens<<<tgrid, 256>>>(ts.d_src, ts.d_kind, ts.d_off, ts.d_len, ts.d_val, ts.d_flags, total_tokens);
     } else if (tr_lex) {
-        cudaEventRecord(el_e);
+        GPU_CHECK(gpu_runtime::event_record(el_e));
     }
-    CUDA_CHECK(cudaEventRecord(L.e2));
-    CUDA_CHECK(cudaEventSynchronize(L.e2));
+    GPU_CHECK(gpu_runtime::event_record(L.e2));
+    GPU_CHECK(gpu_runtime::event_synchronize(L.e2));
 
     float ms1 = 0, ms2 = 0;
-    CUDA_CHECK(cudaEventElapsedTime(&ms1, L.e0, L.e1));
-    CUDA_CHECK(cudaEventElapsedTime(&ms2, L.e1, L.e2));
+    GPU_CHECK(gpu_runtime::event_elapsed(&ms1, L.e0, L.e1));
+    GPU_CHECK(gpu_runtime::event_elapsed(&ms2, L.e1, L.e2));
     if (tr_lex) {
         float mc = 0, ms = 0, me = 0, mcl = 0;
-        cudaEventElapsedTime(&mc, L.e1, el_c);
-        cudaEventElapsedTime(&ms, el_c, el_s);
-        cudaEventElapsedTime(&me, el_s, el_e);
-        cudaEventElapsedTime(&mcl, el_e, L.e2);
+        GPU_CHECK(gpu_runtime::event_elapsed(&mc, L.e1, el_c));
+        GPU_CHECK(gpu_runtime::event_elapsed(&ms, el_c, el_s));
+        GPU_CHECK(gpu_runtime::event_elapsed(&me, el_s, el_e));
+        GPU_CHECK(gpu_runtime::event_elapsed(&mcl, el_e, L.e2));
         fprintf(stderr, "[TRACE-LEX] dfa=%.2fms | cnt=%.2fms | scan=%.2fms | emit=%.2fms | cls=%.2fms (chunks=%u toks=%u)\n",
                 ms1, mc, ms, me, mcl, num_chunks, total_tokens);
         fflush(stderr);
-        cudaEventDestroy(el_c); cudaEventDestroy(el_s); cudaEventDestroy(el_e);
+        GPU_CHECK(gpu_runtime::event_destroy(el_c)); GPU_CHECK(gpu_runtime::event_destroy(el_s)); GPU_CHECK(gpu_runtime::event_destroy(el_e));
     }
     out_dfa_ms = ms1;
     out_tok_ms = ms2;

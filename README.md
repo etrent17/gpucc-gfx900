@@ -1,137 +1,164 @@
 <p align="center">
-  <img src="assets/banner.png" alt="gpucc — compiling C at shader speed" width="100%">
+  <img src="assets/amd-gfx900.jpeg" alt="gpucc gfx900 — AMD HIP/ROCm port" width="100%">
 </p>
 
 <p align="center">
-  <strong>An experimental C99 / GNU-C compiler that runs its entire pipeline on an NVIDIA GPU.</strong>
+  <strong>Experimental AMD gfx900 / HIP port of gpucc, currently brought up on Radeon Pro WX 9100.</strong>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
-</p>
-
-<p align="center">
-  <a href="docs/architecture.md">Architecture</a> &middot;
-  <a href="docs/benchmarks.md">Benchmarks</a> &middot;
-  <a href="docs/linux-kernel.md">Linux Kernel Boot</a> &middot;
-  <a href="docs/daemon.md">Daemon Mode</a>
+  <img src="https://img.shields.io/badge/backend-HIP%20%2F%20ROCm-orange" alt="HIP / ROCm">
+  <img src="https://img.shields.io/badge/target-gfx900-red" alt="gfx900">
+  <img src="https://img.shields.io/badge/status-port%20in%20progress-yellow" alt="Port in progress">
 </p>
 
 ---
 
-**`gpucc`** is an end-to-end C compiler written in CUDA where **preprocessing, lexing, structural indexing, type/declaration analysis, parsing, IR optimization, register allocation, x86-64 code generation, and ELF64 `.o` emission** all execute directly on the GPU.
+# gpucc-gfx900
 
-The host CPU does zero C parsing or codegen: it copies deduplicated source bytes to VRAM once, launches the CUDA compiler kernels, and writes the resulting ELF64 objects to disk.
+This repository is an **AMD gfx900 / HIP port of the original [gpucc](https://github.com/kriskowal/gpucc) project**. gpucc is an experimental C99 / GNU-C compiler whose preprocessing, lexing, structural indexing, parsing, optimization, x86-64 code generation, and ELF emission are designed to execute on the GPU.
 
-### What It Compiles
+The goal of this fork is to preserve that compiler architecture while bringing the GPU pipeline up on AMD Vega 10 through HIP/ROCm. The CUDA implementation remains the reference path; the AMD work is being developed incrementally and validated on real hardware before later compiler stages are ported.
 
-Measured on an **NVIDIA RTX 3090** (warm daemon via `gpucc-client`) vs. **31-vCPU AMD EPYC 7H12** (`-j32`):
+> [!IMPORTANT]
+> This is an active port, **not a claim of complete gfx900 compiler support**. The runtime and first frontend stage are working, but the lexer, complete structural-indexing pipeline, Architecture D backend, and end-to-end compiler have not yet been validated through HIP.
 
-| Codebase | Files | LOC | `gpucc` (RTX 3090) | `gcc -j32` (EPYC) | Speedup | Verification |
-|---|---:|---:|---:|---:|---:|---|
-| **SQLite 3.47** (amalgamation) | 2 | 294K | **~0.06 s** | ~3.8 s (`-O0`) | **~61×** | Bit-identical SQL output |
-| **FFmpeg 7.1** (pure C99) | 1,891 | 905K | **~0.21 s** | ~7.5 s (`-O0`) | **~35×** | Bit-exact `libavutil` / `swscale` |
-| **Linux 6.12.6 UP** (`x86_64`) | 695 | 614K | **~0.24 s** | ~11.6 s (`-O2`) | **~47×** | Boots live in QEMU |
-| **Linux 6.12.6 SMP** (`x86_64`) | 1,648 | 1.46M | **~0.56 s** | ~27.6 s (`-O2`) | **~49×** | Boots live in QEMU (`-smp 2`) |
+## Tested hardware
 
-Also verified bit-identical against `gcc -O2` on **zlib**, **Lua 5.4**, **zstd**, and **mbedTLS**. See [docs/benchmarks.md](docs/benchmarks.md) for cold-start numbers, per-stage timings, and generated binary performance.
+Current development and hardware validation use **Radeon Pro WX 9100 / gfx900** as reported to the software stack.
 
-> [!WARNING]
-> **`gpucc` is an experimental, very early-stage implementation.** It was built as a proof of concept to explore compiling real-world C codebases on a GPU. Expect rough edges, incomplete language coverage, and breaking changes. Do not use it for production builds (unless you're in a hurry and need to compile a bootable Linux kernel within a second for whatever reason; who am I to judge).
+The physical boards used for bring-up originated as AMD Instinct MI25 boards and are flashed with a WX 9100 VBIOS. Because the firmware, driver and HIP runtime expose the cards as WX 9100-class gfx900 devices, **WX 9100 is the configuration this port is currently being built and tested against**.
 
----
+The port should not yet be interpreted as validation of every Vega 10 board, firmware combination, ROCm release, or operating environment.
 
-## Quickstart
+## Current status
 
-**Requirements**: Linux (`x86_64`), NVIDIA GPU, CUDA Toolkit (`nvcc`), and a host C compiler (`cc`/`gcc`) for linking.
+| Area | gfx900 status |
+|---|---|
+| HIP compiler targeting gfx900 | **Validated** |
+| HIP device enumeration and kernel execution | **Validated** |
+| Portable CUDA/HIP runtime boundary | **Validated** |
+| Memory allocation/copies/events/pinned memory | **Validated** |
+| Original GPUCC device kernel | **Validated** |
+| Host VFS upload path | **Validated** |
+| CUB/rocPRIM portable prefix scans | **Validated** |
+| Ordered DFA monoid scan | **Validated** |
+| Logical 32-lane collectives on wave64 | **Validated** |
+| Production GPU preprocessor compilation | **Validated** |
+| Real GPU preprocessing on WX 9100 | **Validated — focused macro/include/multi-TU fixtures** |\n| Integrated frontend (VFS → preprocessor → lexer → indexer) | **Validated — single- and two-TU fixtures, 20/20 repeated executions** |
+| Production lexer | **Validated — focused fixtures and integration** |
+| Production structural indexer | **Validated — focused fixtures and integration** |
+| Architecture D compiler backend | Not yet ported/validated |
+| End-to-end C → x86-64 object compilation | Not yet available through HIP |
+
+See [docs/gfx900-port-status.md](docs/gfx900-port-status.md) for the detailed bring-up record.
+
+## What has actually run on gfx900
+
+The production Host VFS, preprocessor, lexer, and structural indexer have now passed integrated single- and two-TU correctness fixtures on WX 9100-class gfx900 hardware. The user reported 10 consecutive passes of each fixture (20/20) and a subsequent passing 12-target regression suite.
+
+The fixture exercises:
+
+- object-like macro definition and expansion;
+- function-like macro expansion;
+- conditional preprocessing with `#if`, `#else`, and `#endif`;
+- VFS upload to the GPU;
+- GPU preprocessing through the ported production code;
+- device-to-host retrieval and validation of the resulting C source.
+
+An observed run completed in approximately **132 ms**, but this is **not a benchmark**. The fixture is currently built with `-O0`, includes bring-up/initialization work, and uses correctness-first compatibility implementations. Performance work is intentionally deferred until correctness is broader.
+
+## Build and validation targets
+
+The AMD test path separates backend selection from architecture selection:
 
 ```bash
-# Build gpucc (auto-detects your GPU architecture via nvidia-smi)
-make -j$(nproc)
-
-# Run the C99, kernel-features, and inline-asm torture suites
-make test
-
-# Compile and link a C program directly
-./build/gpucc hello.c -o hello && ./hello
-
-# Compile a multi-file project into .o files with per-stage GPU profiling
-./build/gpucc --profile --outdir /tmp/objs -Iinclude src/*.c
+make BACKEND=hip GPU_ARCH=gfx900 hip-smoke
+make BACKEND=hip GPU_ARCH=gfx900 runtime-test
+make BACKEND=hip GPU_ARCH=gfx900 runtime-extended-test
+make BACKEND=hip GPU_ARCH=gfx900 scan-test
+make BACKEND=hip GPU_ARCH=gfx900 group32-test
+make BACKEND=hip GPU_ARCH=gfx900 common-test
+make BACKEND=hip GPU_ARCH=gfx900 host-vfs-test
+make BACKEND=hip GPU_ARCH=gfx900 kernel-test
+make BACKEND=hip GPU_ARCH=gfx900 preprocessor-compile-test
+make BACKEND=hip GPU_ARCH=gfx900 preprocessor-fixture-test
 ```
 
-For sub-second repeat builds (avoiding ~150 ms CUDA startup), see [Daemon Mode](docs/daemon.md).
+The original full CUDA compiler build remains separate. A CUDA Makefile dry run has been checked during the port, but a complete CUDA hardware regression has not yet been performed on this fork.
 
----
+## Port architecture
 
-## How It Works
-
-```mermaid
-flowchart LR
-    VFS["Host VFS<br/>(1x H2D copy)"] --> PP["GPU Preprocessor<br/>+ Multi-PCH"]
-    PP --> LEX["9-State DFA<br/>Monoid Lexer"]
-    LEX --> IDX["Radix-Sort<br/>Brace Indexer"]
-    IDX --> DECL["GPU Decl Pass<br/>+ Dead-Code BFS"]
-    DECL --> CG["GPU Parse → IR<br/>→ RegAlloc → x86-64"]
-    CG --> ELF["Parallel GPU<br/>ELF64 Emitter"]
-```
-
-- **9-State DFA Monoid Lexing**: C lexical states are packed into a 64-bit finite transformation monoid and resolved across raw source bytes via parallel prefix scan, followed by shared-memory coalesced tokenization.
-- **Parallel Structural Indexing**: Brace nesting depth is computed via prefix sum and matched with a radix sort, giving every thread $O(1)$ `{` ↔ `}` jumps to skip function bodies during declaration analysis.
-- **Automatic Multi-PCH in VRAM**: Common header closures (like Linux kernel headers) are preprocessed and declaration-parsed once and cloned across translation units on GPU.
-- **Function- & Intra-Function Parallelism**: Live functions are work-stolen across SMs, and giant functions (such as SQLite's `sqlite3VdbeExec`) split `switch` arms across parallel GPU workers.
-
-For the full pipeline breakdown and the four explored GPU architectures (`--arch=A|B|C|D`), see [docs/architecture.md](docs/architecture.md).
-
----
-
-## Booting Linux 6.12.6 in QEMU
-
-All **1,648 C files** of an expanded `x86_64` SMP Linux 6.12.6 kernel (SMP, PCI, ACPI, VirtIO, TCP/IP, ext4, overlayfs, cgroups, io_uring, 40 crypto drivers) compile on GPU and boot cleanly in QEMU (`-smp 2`):
+The port is deliberately introducing compatibility boundaries rather than mechanically translating the whole CUDA codebase:
 
 ```text
-Linux (none) 6.12.6 #2 SMP x86_64 GNU/Linux
-nproc: 2 | online: 0-1
-PCI devices: 8 | VirtIO devices: 2
-PING 127.0.0.1: 2 packets transmitted, 2 received, 0% packet loss
-crypto drivers: 40
-cgroups: cpu cpuacct blkio devices freezer pids
-GPUCC_VM_BOOT_OK
+Original GPUCC compiler algorithms
+              |
+       shared source code
+              |
+   +----------+----------+
+   |                     |
+CUDA runtime/CUB      HIP runtime/rocPRIM
+   |                     |
+NVIDIA warp32       logical 32-lane groups
+                      on AMD wave64
 ```
 
-Full kernel ABI details, inline-assembly handling, and object accounting are in [docs/linux-kernel.md](docs/linux-kernel.md).
+Key additions include:
 
----
+- `src/gpu_runtime.cuh` — CUDA/HIP runtime abstraction;
+- `src/gpu_scan.cuh` — CUB/rocPRIM scan abstraction;
+- `src/gpu_group32.cuh` — logical 32-lane collective boundary;
+- `src/lex_dfa.cuh` — shared lexical DFA implementation;
+- shared token and portable kernel headers used by production code and focused tests.
 
-## Current Limitations
+## Known issues
 
-- **Experimental research compiler**: Built to test how far full-GPU compilation can go, not a drop-in production replacement for GCC or Clang.
-- **`-O0` / `-O1` codegen tier**: Optimizes for compile speed (peepholes + loop-weighted register allocation), not `-O2`/`-O3` runtime throughput. Generated code is competitive with `gcc -O0` (and up to 50% smaller on `zstd`), but trails `gcc -O2` by ~2–7× on compute-heavy loops.
-- **Minimal diagnostics**: Targets valid C99 / GNU-C codebases and does not yet produce rich human-readable syntax error messages.
-- **Inline assembly**: ~92% of kernel functions emit x86-64 machine code and ELF64 directly on the GPU; the ~8% with complex directive/label GNU inline `asm` are lowered to compact slices, assembled in-process on the host CPU (`host_mini_x86_asm.hpp`), and merged in memory with zero `/usr/bin/as` forks.
-- **CUDA-only**: Requires an NVIDIA GPU (`sm_75`+ tested; auto-detected by `Makefile`).
+Four production preprocessor kernels currently emit AMD occupancy warnings because CUDA-oriented `__launch_bounds__` targets do not map directly to gfx900 resource usage. They compile and the controlled preprocessing fixture executes correctly, so these are being treated as optimization/resource-tuning work rather than correctness blockers.
 
----
+The logical 32-lane compatibility layer is also correctness-first. In particular, the current `match_any` implementation is intentionally conservative and should be optimized only after broader frontend correctness is established.
 
 ## Roadmap
 
-- [ ] **Full C99 compliance**. Close remaining edge cases in preprocessor, types, and ABI lowering
-- [ ] **Broader C standards**. Fuller C11, C17, and C23 support
-- [ ] **Optimization levels**. `-O1` / `-O2` GPU IR passes, broader inlining, and improved register allocation
-- [ ] **GPU-native linking**. Move symbol resolution and ELF linking onto the GPU alongside compilation
-- [ ] **Debug symbols**. DWARF (`-g`) emission for `gdb` / profiling
-- [ ] **Better diagnostics**. Source-mapped error messages, warnings, and recovery
-- [ ] **Wider GPU support & tuning**. Optimize across more NVIDIA architectures, and explore AMD GPU support (HIP / ROCm)
-- [ ] **Expanded test suite**. Broader C conformance tests, fuzzing, and automated regression checks
-- [ ] **C++ support**. Exploratory frontend/IR work for a practical C++ subset
+Stage 3 frontend functional acceptance is complete; Stage 4 backend bring-up is next:
 
----
+- [x] Prove the gfx900 HIP toolchain.
+- [x] Establish a portable runtime and execute an original GPUCC kernel.
+- [x] Port runtime operations, scans, DFA support, and logical 32-lane collectives.
+- [x] Port the Host VFS boundary.
+- [x] Compile the production GPU preprocessor for gfx900.
+- [x] Execute and validate the first real preprocessing fixture.
+- [x] Expand preprocessor correctness fixtures: includes, guards, nested macros, `#undef`, stringification, token pasting, comments and escapes.
+- [x] Port and validate lexer/token output.
+- [x] Port and validate the production structural indexer in focused fixtures.\n- [x] Integrate VFS, preprocessor, lexer and indexer; validate single- and multi-TU fixtures and repeated runs.
+- [ ] Bring up Architecture D.
+- [ ] Compile and run a small C program end-to-end through the HIP path.
+- [ ] Run broader correctness suites and real codebases.
+- [ ] Benchmark only after correctness is established.
+
+The staged plan is in [docs/amd-gfx900-port-plan.md](docs/amd-gfx900-port-plan.md).
+
+## Upstream project
+
+This fork exists because of the original gpucc implementation and its GPU-native compiler architecture. The original CUDA code, architecture documentation, benchmarks, daemon design, kernel work, and compiler implementation are upstream work and remain the technical foundation of this port.
+
+For the original CUDA architecture and results retained in this fork, see:
+
+- [docs/architecture.md](docs/architecture.md)
+- [docs/benchmarks.md](docs/benchmarks.md)
+- [docs/linux-kernel.md](docs/linux-kernel.md)
+- [docs/daemon.md](docs/daemon.md)
+
+AMD-specific results in this README apply only to this port and its explicitly tested gfx900 configuration.
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md) — GPU frontend/backend pipeline, Multi-PCH, and repository layout
-- [docs/benchmarks.md](docs/benchmarks.md) — Detailed compile-time, per-stage, and generated-binary benchmarks
-- [docs/linux-kernel.md](docs/linux-kernel.md) — Compiling and booting Linux 6.12.6 in QEMU
-- [docs/daemon.md](docs/daemon.md) — Resident GPU daemon & zero-CUDA `gpucc-client`
+- [gfx900 port status](docs/gfx900-port-status.md) — validated milestones, tests, limitations and current frontier
+- [AMD gfx900 port plan](docs/amd-gfx900-port-plan.md) — staged porting plan
+- [Stage 3 preprocessor audit](docs/stage3-preprocessor-audit.md) — original CUDA dependency inventory
+- [Architecture](docs/architecture.md) — original GPUCC pipeline
+- [Benchmarks](docs/benchmarks.md) — original CUDA benchmark documentation
 
 ## License
 
