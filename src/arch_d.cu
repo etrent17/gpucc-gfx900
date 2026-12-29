@@ -4290,7 +4290,18 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     // Phase 1: FUSED Skeletons + Solo-SM Heavy Funcs + Dynamic Chunks + Bulk across ALL 82 SMs AT t=0!
     // Eliminates the entire serial `skel` barrier (~7-10ms/wave)!
     uint32_t smid = 0u;
+#ifdef GPUCC_USE_HIP
+    // gfx900 HW_ID: SIMD_ID[1:0], CU_ID[11:8], SH_ID[12], SE_ID[14:13].
+    // Distinguish CUs across shader arrays/engines (128 possible slots).
+    // Scheduler behavior on gfx900 still requires dedicated runtime validation.
+    uint32_t hwid = 0u;
+    asm volatile("s_getreg_b32 %0, hwreg(HW_REG_HW_ID)" : "=s"(hwid));
+    smid = ((hwid >> 8) & 0xFu) |
+           (((hwid >> 12) & 0x1u) << 4) |
+           (((hwid >> 13) & 0x3u) << 5);
+#else
     asm("mov.u32 %0, %%smid;" : "=r"(smid));
+#endif
     smid &= 127u;
 
     uint32_t* d_sm_owner = d_sm_heavy ? (d_sm_heavy + 132) : nullptr;
