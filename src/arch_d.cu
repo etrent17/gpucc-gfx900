@@ -4032,7 +4032,8 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t debug_serialize_funcs = 0u,
     uint32_t debug_serialize_bulk = 0u,
     uint32_t debug_bulk_limit = UINT32_MAX,
-    uint32_t debug_bulk_worker = UINT32_MAX)
+    uint32_t debug_bulk_worker = UINT32_MAX,
+    uint32_t debug_phase1_jid = UINT32_MAX)
 {
     uint32_t lane = threadIdx.x & 31u;
     uint32_t w_in_blk = threadIdx.x >> 5;
@@ -4263,6 +4264,16 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
 #endif
     if (debug_sched) printf("[PARSE-SCHED] smid=%u primary=%u owner_bypass=%u\\n",
                             smid, (unsigned)is_sm_primary, debug_no_owner);
+    if (debug_phase1_jid != UINT32_MAX) {
+        if (wid == 0u) {
+            if (debug_sched) printf("[PARSE-SCHED] phase1-direct jid=%u ir_bump_before=%u scratch_wid=%u\\n",
+                                    debug_phase1_jid, *d_ir_bump, wid);
+            run_full_func(debug_phase1_jid, nullptr);
+            if (debug_sched) printf("[PARSE-SCHED] phase1-direct-done jid=%u err=%d ir_bump_after=%u\\n",
+                                    debug_phase1_jid, d_jobs[debug_phase1_jid].error_code, *d_ir_bump);
+        }
+        return;
+    }
     if (debug_sched) printf("[PARSE-SCHED] pre-total-top wid=%u next=%u\\n", wid, *d_next_job);
     const uint32_t total_top = n_par_funcs + n_solo_total;
     const uint32_t drain_lim = (n_solo_cap > 0u && solo_drain_lim < n_solo_total) ? solo_drain_lim : ((n_solo_cap > 0u) ? n_solo_total : 0u);
@@ -6085,6 +6096,11 @@ void gpu_run_backend_arch_d(
                     getenv("GPUCC_PARSE_BULK_WORKER") ? getenv("GPUCC_PARSE_BULK_WORKER") : "<unset>");
             fflush(stderr);
         }
+        uint32_t debug_phase1_jid = UINT32_MAX;
+        if (const char* pj_env = getenv("GPUCC_PARSE_PHASE1_JID")) {
+            int v = atoi(pj_env);
+            if (v >= 0 && v < (int)total_funcs) debug_phase1_jid = (uint32_t)v;
+        }
         auto launch_parse = [&](uint32_t grid_n, uint32_t bdim, uint32_t phase, const uint32_t* fb_ptr, uint32_t n_fb) {
             if (grid_n == 0) return;
             uint32_t p_lpw = (phase == 1u) ? parse_lpw : 1u;
@@ -6113,7 +6129,8 @@ void gpu_run_backend_arch_d(
                     getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u,
                     getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u,
                     debug_bulk_limit,
-                    debug_bulk_worker);
+                    debug_bulk_worker,
+                    debug_phase1_jid);
             } else {
                 k_arch_d_parse_to_ir<false, false><<<grid_n, bdim>>>(
                     ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
@@ -6127,7 +6144,8 @@ void gpu_run_backend_arch_d(
                     getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u,
                     getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u,
                     debug_bulk_limit,
-                    debug_bulk_worker);
+                    debug_bulk_worker,
+                    debug_phase1_jid);
             }
             if (debug_parse) {
                 GPU_CHECK(gpu_runtime::last_error());
