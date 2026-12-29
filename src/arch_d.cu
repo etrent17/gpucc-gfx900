@@ -5968,6 +5968,8 @@ void gpu_run_backend_arch_d(
             return (workers + parse_warps_per_block - 1u) / parse_warps_per_block;
         };
         uint32_t main_blocks = parse_blocks_for(main_workers);
+        const bool single_worker = getenv("GPUCC_PARSE_SINGLE_WORKER") != nullptr;
+        if (single_worker) main_blocks = 1u;
         uint32_t need_sc = main_blocks * parse_warps_per_block * parse_lpw;
         if (need_sc > scratch_cnt * parse_lpw) {
             d_scratches = P.scratches.ensure<FuncScratch>(need_sc);
@@ -5986,7 +5988,7 @@ void gpu_run_backend_arch_d(
         uint32_t skel_need = (n_par_funcs > 0u) ? ((n_par_funcs < (max_solo_sms >> 2)) ? n_par_funcs : (max_solo_sms >> 2)) : 0u;
         if (skel_need == 0u && n_par_funcs > 0u) skel_need = 1u;
         uint32_t want_solo = (drain_lim > skel_need) ? drain_lim : skel_need;
-        uint32_t n_solo_cap = (!single_warp && main_blocks >= sm_cnt * 2u && max_solo_sms > 0u)
+        uint32_t n_solo_cap = (!single_worker && !single_warp && main_blocks >= sm_cnt * 2u && max_solo_sms > 0u)
                               ? ((want_solo < max_solo_sms) ? want_solo : max_solo_sms)
                               : 0u;
         if (n_solo_cap == 0u) drain_lim = 0u;
@@ -6116,7 +6118,7 @@ void gpu_run_backend_arch_d(
                 dual_lean_max_toks, 1u, d_bumps, d_lean_bail, d_lean_stats + 19u);
             CUDA_CHECK(cudaEventRecord(s_lean_done, s_lean_stream));
         }
-        if (!debug_jobs) launch_parse(main_blocks, parse_block_threads, 1u, d_par_fallback, 0u);
+        if (!debug_jobs) launch_parse(main_blocks, single_worker ? 32u : parse_block_threads, 1u, d_par_fallback, 0u);
         if (enable_dual_lean) {
             CUDA_CHECK(cudaStreamWaitEvent(0, s_lean_done, 0));
             uint32_t h_lean_bails = 0u;
