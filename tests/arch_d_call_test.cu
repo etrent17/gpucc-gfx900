@@ -598,6 +598,30 @@ int main() {
            sym.kind==SYM_FUNC && sym.is_defined && sym.section==SEC_TEXT;
         if(ok) std::printf("PASS: Stage 4.8a declaration jobs=%u syms=%u\\n",count,env.num_syms);
         if (ok) {
+            // Validate declaration-created function type IDs before dereferencing
+            // them in the production call parser.
+            std::vector<SymRec> hs(env.num_syms);
+            std::vector<TypeRec> ht(env.num_types);
+            GPU_CHECK(rt::copy(hs.data(),syms,hs.size()*sizeof(SymRec),rt::device_to_host));
+            if(!ht.empty()) GPU_CHECK(rt::copy(ht.data(),types,ht.size()*sizeof(TypeRec),rt::device_to_host));
+            for(uint32_t j=0;j<2;j++) {
+                const FuncJob& fj=host_jobs[j];
+                std::printf("TRACE: job=%u sym=%u type=%u body=[%u,%u] tokens=%u\\n",
+                    j,fj.sym_id,fj.type_id,fj.body_start,fj.body_end,fj.tok_len);
+            }
+            for(uint32_t i=0;i<env.num_syms;i++) {
+                const SymRec& sr=hs[i];
+                std::printf("TRACE: sym=%u kind=%u defined=%u type=%u name_off=%u len=%u\\n",
+                    i,sr.kind,sr.is_defined,sr.type_id,sr.name_off,sr.name_len);
+                if(sr.kind==SYM_FUNC && (sr.type_id>=env.num_types ||
+                   ht[sr.type_id].kind!=TY_FUNC)) {
+                    std::fprintf(stderr,"FAIL: invalid function type for symbol %u\\n",i);
+                    ok=false;
+                }
+            }
+            std::fflush(stdout);
+        }
+        if (ok) {
             FuncScratch *fs=nullptr;
             IrOp *ir=nullptr; IrFuncMeta *meta=nullptr;
             uint32_t *irb=nullptr,*sched=nullptr,*fallback=nullptr;
