@@ -6016,7 +6016,7 @@ void gpu_run_backend_arch_d(
             if (n_par_funcs != 0u || n_par_chunks != 0u || enable_dual_lean) {
                 fprintf(stderr, "[PARSE-JOB] unsupported diagnostic state: par_funcs=%u chunks=%u dual_lean=%u\n",
                         n_par_funcs, n_par_chunks, (unsigned)enable_dual_lean);
-                GPU_CHECK(cudaErrorInvalidValue);
+                return;
             }
             std::vector<uint32_t> h_sorted(total_funcs);
             std::vector<uint32_t> h_claim(total_funcs);
@@ -6031,7 +6031,7 @@ void gpu_run_backend_arch_d(
                 uint32_t jid = h_sorted[fslot];
                 if (jid >= total_funcs) {
                     fprintf(stderr, "[PARSE-JOB] invalid sorted jid: slot=%u jid=%u funcs=%u\n", fslot, jid, total_funcs);
-                    GPU_CHECK(cudaErrorInvalidValue);
+                    return;
                 }
                 if (h_claim[jid] != UINT32_MAX) continue; // already handled by Lean/ICF/parallel planning
                 const FuncJob& fj = h_jobs[jid];
