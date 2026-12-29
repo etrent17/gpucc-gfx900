@@ -4226,6 +4226,12 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     // enter any Phase-1 scheduler/shared-state path.
     if (par_phase == 1u && debug_bulk_worker != UINT32_MAX && wid != debug_bulk_worker) {
         if (debug_sched) printf("[PARSE-SCHED] phase1-worker-idle wid=%u selected=%u\\n", wid, debug_bulk_worker);
+        // Keep the diagnostic worker resident until the selected worker has consumed
+        // the bulk queue. This distinguishes early block exit/lifetime effects from
+        // merely having a second block resident.
+        while (*((volatile uint32_t*)d_next_job) < num_jobs) __nanosleep(256u);
+        __threadfence();
+        if (debug_sched) printf("[PARSE-SCHED] phase1-worker-idle-exit wid=%u next=%u\\n", wid, *d_next_job);
         return;
     }
 
