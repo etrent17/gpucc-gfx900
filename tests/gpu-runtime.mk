@@ -59,3 +59,9 @@ preprocessor-fixture-test: build/preprocessor-fixture-test-$(BACKEND)-$(GPU_ARCH
 build/preprocessor-fixture-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_preprocessor_fixture_test.cu src/gpu_preprocess.cuh src/host_vfs.hpp src/gpu_scan.cuh src/gpu_group32.cuh src/common.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
+
+.PHONY: preprocessor-include-fixture-test
+preprocessor-include-fixture-test: build/preprocessor-include-fixture-test-$(BACKEND)-$(GPU_ARCH)
+build/preprocessor-include-fixture-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_preprocessor_include_fixture_test.cu src/gpu_preprocess.cuh src/host_vfs.hpp src/gpu_scan.cuh src/gpu_group32.cuh src/common.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
