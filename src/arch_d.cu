@@ -4370,9 +4370,13 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         }
         if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
 
-        if (debug_sched) printf("[PARSE-SCHED] run fslot=%u jid=%u\\n", fslot, jid);
+        if (debug_sched) {
+            printf("[PARSE-SCHED] run fslot=%u jid=%u ir_bump_before=%u scratch_wid=%u\\n",
+                   fslot, jid, *d_ir_bump, wid);
+        }
         run_full_func(jid, nullptr);
-        if (debug_sched) printf("[PARSE-SCHED] done fslot=%u jid=%u err=%d\\n", fslot, jid, d_jobs[jid].error_code);
+        if (debug_sched) printf("[PARSE-SCHED] done fslot=%u jid=%u err=%d ir_bump_after=%u\\n",
+                                fslot, jid, d_jobs[jid].error_code, *d_ir_bump);
         if (is_heavy) atomicSub(&d_sm_heavy[smid], 1u);
     }
 }
