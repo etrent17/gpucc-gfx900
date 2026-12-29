@@ -36,16 +36,48 @@ __device__ __forceinline__ void gpucc_arch_d_nanosleep(unsigned int cycles) {
     __builtin_amdgcn_s_sleep(1);
 }
 #define __nanosleep gpucc_arch_d_nanosleep
-// Diagnostic-only mask widening. HIP gfx900 requires 64-bit mask types.
-// Full-wave participation is NOT equivalent to CUDA 32-lane subgroup semantics.
-// Do not execute Architecture D kernels until warp32 semantics are implemented
-// and validated with targeted GPU fixtures.
-#define GPUCC_ARCH_D_HIP_DIAGNOSTIC_MASK(mask) (static_cast<unsigned long long>(mask) | (static_cast<unsigned long long>(mask) << 32))
-#define __ballot_sync(mask, pred) __ballot_sync(GPUCC_ARCH_D_HIP_DIAGNOSTIC_MASK(mask), pred)
-#define __any_sync(mask, pred) __any_sync(GPUCC_ARCH_D_HIP_DIAGNOSTIC_MASK(mask), pred)
-#define __all_sync(mask, pred) __all_sync(GPUCC_ARCH_D_HIP_DIAGNOSTIC_MASK(mask), pred)
-#define __shfl_sync(mask, value, lane, ...) __shfl_sync(GPUCC_ARCH_D_HIP_DIAGNOSTIC_MASK(mask), value, lane, ##__VA_ARGS__)
-#define __shfl_up_sync(mask, value, delta, ...) __shfl_up_sync(GPUCC_ARCH_D_HIP_DIAGNOSTIC_MASK(mask), value, delta, ##__VA_ARGS__)
-#define __shfl_down_sync(mask, value, delta, ...) __shfl_down_sync(GPUCC_ARCH_D_HIP_DIAGNOSTIC_MASK(mask), value, delta, ##__VA_ARGS__)
-#define __shfl_xor_sync(mask, value, lane_mask, ...) __shfl_xor_sync(GPUCC_ARCH_D_HIP_DIAGNOSTIC_MASK(mask), value, lane_mask, ##__VA_ARGS__)
+// CUDA warp32 semantics over gfx900 wave64. Current Architecture D
+// call sites use full 0xFFFFFFFFu masks; partial/divergent masks need
+// separate validation before production execution.
+__device__ __forceinline__ unsigned gpucc_arch_d_lane64() {
+    unsigned lo = __builtin_amdgcn_mbcnt_lo(~0u, 0u);
+    return __builtin_amdgcn_mbcnt_hi(~0u, lo);
+}
+__device__ __forceinline__ unsigned long long gpucc_arch_d_full_mask(unsigned) {
+    return ~0ull;
+}
+__device__ __forceinline__ uint32_t gpucc_arch_d_ballot(unsigned mask, int pred) {
+    const unsigned long long bits = __ballot_sync(gpucc_arch_d_full_mask(mask), pred);
+    return static_cast<uint32_t>(bits >> (gpucc_arch_d_lane64() & 32u)) & mask;
+}
+__device__ __forceinline__ int gpucc_arch_d_any(unsigned mask, int pred) {
+    return gpucc_arch_d_ballot(mask, pred) != 0u;
+}
+__device__ __forceinline__ int gpucc_arch_d_all(unsigned mask, int pred) {
+    return gpucc_arch_d_ballot(mask, pred) == mask;
+}
+template<class T>
+__device__ __forceinline__ T gpucc_arch_d_shfl(unsigned mask, T value, int src, int width = 32) {
+    return __shfl_sync(gpucc_arch_d_full_mask(mask), value, src, width);
+}
+template<class T>
+__device__ __forceinline__ T gpucc_arch_d_shfl_up(unsigned mask, T value, unsigned delta, int width = 32) {
+    return __shfl_up_sync(gpucc_arch_d_full_mask(mask), value, delta, width);
+}
+template<class T>
+__device__ __forceinline__ T gpucc_arch_d_shfl_down(unsigned mask, T value, unsigned delta, int width = 32) {
+    return __shfl_down_sync(gpucc_arch_d_full_mask(mask), value, delta, width);
+}
+template<class T>
+__device__ __forceinline__ T gpucc_arch_d_shfl_xor(unsigned mask, T value, int lane_mask, int width = 32) {
+    return __shfl_xor_sync(gpucc_arch_d_full_mask(mask), value, lane_mask, width);
+}
+// Define adapters only after HIP/rocPRIM declarations have been included.
+#define __ballot_sync(mask, pred) gpucc_arch_d_ballot(mask, pred)
+#define __any_sync(mask, pred) gpucc_arch_d_any(mask, pred)
+#define __all_sync(mask, pred) gpucc_arch_d_all(mask, pred)
+#define __shfl_sync(mask, value, lane, ...) gpucc_arch_d_shfl(mask, value, lane, ##__VA_ARGS__)
+#define __shfl_up_sync(mask, value, delta, ...) gpucc_arch_d_shfl_up(mask, value, delta, ##__VA_ARGS__)
+#define __shfl_down_sync(mask, value, delta, ...) gpucc_arch_d_shfl_down(mask, value, delta, ##__VA_ARGS__)
+#define __shfl_xor_sync(mask, value, lane_mask, ...) gpucc_arch_d_shfl_xor(mask, value, lane_mask, ##__VA_ARGS__)
 #endif
