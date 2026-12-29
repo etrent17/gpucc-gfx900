@@ -142,9 +142,18 @@ static bool parse_cli_opts(int argc, char** argv, CliOpts& opt) {
         else if (a == "--emit-archive" && i + 1 < argc) { opt.emit_archive = argv[++i]; }
         else if (a == "--batch-size" && i + 1 < argc) { opt.batch_size = (uint32_t)atoi(argv[++i]); if (opt.batch_size < 1) opt.batch_size = 1; }
         else if (a == "--profile") { opt.profile = true; }
+#ifndef GPUCC_USE_HIP
         else if (a == "--arch=A" || a == "--arch=a") { opt.arch = ARCH_A_TU_THREAD; }
         else if (a == "--arch=B" || a == "--arch=b") { opt.arch = ARCH_B_TU_WARP; }
         else if (a == "--arch=C" || a == "--arch=c") { opt.arch = ARCH_C_FUNC_DIRECT; }
+#else
+        else if (a == "--arch=A" || a == "--arch=a" ||
+                 a == "--arch=B" || a == "--arch=b" ||
+                 a == "--arch=C" || a == "--arch=c") {
+            fprintf(stderr, "gpucc-gfx900: only Architecture D is supported on HIP\\n");
+            return false;
+        }
+#endif
         else if (a == "--arch=D" || a == "--arch=d") { opt.arch = ARCH_D_IR_PIPELINE; }
         else if (a == "-I" && i + 1 < argc) { opt.inc_dirs.push_back(argv[++i]); }
         else if (a.rfind("-I", 0) == 0) { opt.inc_dirs.push_back(a.substr(2)); }
@@ -786,9 +795,11 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
         }
 
         switch (opt.arch) {
+#ifndef GPUCC_USE_HIP
             case ARCH_A_TU_THREAD:   gpu_run_backend_arch_a(ts, d_tus, w_count, wp, obj_out); break;
             case ARCH_B_TU_WARP:     gpu_run_backend_arch_b(ts, d_tus, w_count, wp, obj_out); break;
             case ARCH_C_FUNC_DIRECT: gpu_run_backend_arch_c(ts, d_tus, w_count, wp, obj_out); break;
+#endif
             case ARCH_D_IR_PIPELINE: gpu_run_backend_arch_d(ts, d_tus, w_count, wp, obj_out, opt.compile_flags,
                                                             (active_pch && active_pch->num_pchs) ? active_pch : nullptr, d_tu_pch_id); break;
         }
