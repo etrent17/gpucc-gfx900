@@ -4304,7 +4304,10 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     }
 
     if (debug_sched) printf("[PARSE-SCHED] post-arm-gate wid=%u next=%u n_arm=%u\\n", wid, *d_next_job, n_arm);
-    const uint32_t rem_solo = (n_solo_total > drain_lim) ? (n_solo_total - drain_lim) : 0u;
+    // If solo-SM scheduling is disabled, no residual solo queue should be
+    // consumed here; those jobs remain eligible for the normal bulk queue.
+    const uint32_t rem_solo = (n_solo_cap > 0u && n_solo_total > drain_lim)
+                                ? (n_solo_total - drain_lim) : 0u;
     bool first_primary = is_sm_primary;
     while (true) {
         if (!is_sm_primary && d_sm_heavy && *((volatile uint32_t*)&d_sm_heavy[smid]) != 0u) {
