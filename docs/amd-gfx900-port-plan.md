@@ -2,13 +2,13 @@
 
 ## Goal
 
-Explore an AMD HIP/ROCm backend for gpucc and establish whether an MI25 (gfx900) can run the compiler pipeline. Keep the existing CUDA path buildable while developing the AMD path.
+Port gpucc to an AMD HIP/ROCm backend for gfx900, with current development and validation targeting Radeon Pro WX 9100-class gfx900 hardware. Keep the existing CUDA path buildable while developing the AMD path.
 
 gpucc already contains the compiler pipeline: a host-side virtual file system, GPU preprocessing and lexing, structural indexing, C parsing, x86-64 code generation, and ELF object emission. The principal porting work is the GPU runtime, kernels, GPU-library dependencies, and architecture-specific assumptions. See [architecture.md](architecture.md).
 
 ## Current baseline
 
-The fork's `master` is at the upstream initial commit. The project currently builds with `nvcc`, detects an NVIDIA architecture with `nvidia-smi`, and depends on CUDA/CUB. No gfx900 changes have been made yet.
+The port has progressed through the Stage 1 and Stage 2 gates and into Stage 3 frontend bring-up. The portable runtime, rocPRIM scan boundary, logical 32-lane compatibility layer, Host VFS path, and production GPU preprocessor now compile for gfx900. A controlled real preprocessing fixture has executed successfully on the WX 9100 target. See [gfx900-port-status.md](gfx900-port-status.md) for the validated status.
 
 The main compatibility risk is the MI25 software stack: gfx900 is not in AMD's current officially supported ROCm GPU list. Prove a HIP toolchain can compile and execute on the card before porting the compiler.
 
