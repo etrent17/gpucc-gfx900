@@ -4,6 +4,14 @@
 
 This document records what has actually been implemented and hardware-validated in the AMD gfx900 port. It separates demonstrated behavior from planned work so that the repository does not imply support beyond the current test frontier.
 
+## Delivery status
+
+Functional acceptance for Stages 1 through 4 is complete. Delivery of a tagged, installable release is tracked separately in [gfx900-mvr-plan.md](gfx900-mvr-plan.md), which defines the MVR scope, the fourteen release blockers found by auditing the tree against release criteria, the pinned toolchain and libc header surface, the measured limits, and the fifteen release validation gates.
+
+Read this document with one qualification in mind: every "passed" below means passed on the single reported hardware configuration, as reported by the hardware operator. It does not imply that packaging, installation, failure reporting, or use from an installed prefix has been validated. Those properties are currently unproven, and the MVR plan exists to prove them.
+
+Sequencing of remaining work is defined by the MVR plan, not by the "Next work" section at the end of this document.
+
 ## Target configuration
 
 The active target is **Radeon Pro WX 9100 (gfx900)** through HIP/ROCm. The physical test boards originated as AMD Instinct MI25 boards and have been flashed with a WX 9100 VBIOS. The operating system and HIP stack therefore expose the devices as WX 9100-class gfx900 hardware, and that is the configuration claimed by this port.
@@ -230,6 +238,26 @@ The acceptance record is based on user-reported physical-hardware execution; the
 
 Acceptance is focused, not full C99/GNU-C conformance, daemon validation, large-codebase support or performance certification. CUDA is not a supported production backend in this fork. Existing occupancy warnings and correctness-first -O0 production build remain; no AMD benchmark claims are made. Exact ROCm version and complete logs were not captured in this record.
 
+## Known unproven properties at the Stage 4 boundary
+
+Recorded here because acceptance did not address them, and because a release depends on them:
+
+- **Version identity.** The binary does not report a version, so a build cannot be tied to a commit or a release.
+- **Failure reporting.** Backend error codes are not aggregated or surfaced, so a failed function can yield an object that is silently incomplete rather than a nonzero exit.
+- **Installed use.** The builtin include lookup resolves relative to the executable and falls back to a CWD-relative path, so behaviour from an installed prefix is unverified.
+- **Output determinism.** Arena allocation and scheduling use atomics and work stealing; byte-identical output across runs has not been measured.
+- **Limits.** Maximum compiling TU size, minimum VRAM, and behaviour at the internal caps (`MAX_SYMS_TU`, `max_deferred`, `MAX_TYPES_TU`) have not been measured.
+- **Host surface.** The builtin include set is a seven-header freestanding subset, so hosted C library use depends on the host's libc headers being parseable; no validated distribution/glibc range is recorded.
+- **Attribution.** `LICENSE` does not currently preserve the upstream copyright notice.
+
 ## Next work
 
-Broader conformance, real codebases, daemon validation and performance tuning. Preserve upstream attribution and use small hardware-validated changes.
+Sequenced by [gfx900-mvr-plan.md](gfx900-mvr-plan.md), not by this document.
+
+**Release-blocking.** Version identity and `--version`; backend error aggregation with a documented exit-code contract and no silently incomplete objects; correct builtin include resolution from an installed prefix with `install`/`uninstall` targets; a `--diagnose` self-test; upstream attribution restored in `NOTICE` and `LICENSE`.
+
+**Then, before tagging.** Pinned toolchain and libc header surface; removal of the stray `.agsync/` artifact and quarantine or annotation of CUDA-era reference material; determinism and limit measurements; the documentation set, including the currently undocumented `GPUCC_*` environment variables; a captured validation bundle attached to the release.
+
+**Explicitly outside this release.** Daemon support. The resident daemon is Stage 3-validated only, changes process working directory per request, retains GPU state between requests, and listens on an unauthenticated uid-derived socket path. It is recorded as unsupported in the MVR plan and should be re-admitted only after concurrent-client and credential validation at Stage 4 depth.
+
+**Post-release.** Broader C99/GNU-C conformance, real codebases, occupancy and performance tuning, a self-hosted CI runner, and a self-contained libc header subset.
