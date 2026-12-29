@@ -5981,6 +5981,10 @@ void gpu_run_backend_arch_d(
         uint32_t total_w = total_funcs + n_par_chunks;
         uint32_t main_workers = (total_w < max_parse_w) ? total_w : max_parse_w;
         if (main_workers < 2u) main_workers = 2u;
+        if (const char* mw_env = getenv("GPUCC_PARSE_MAX_WORKERS")) {
+            int v = atoi(mw_env);
+            if (v >= 1 && v <= (int)max_parse_w && (uint32_t)v < main_workers) main_workers = (uint32_t)v;
+        }
         const bool single_warp = getenv("GPUCC_PARSE_SINGLE_WARP") != nullptr;
         const uint32_t parse_warps_per_block = single_warp ? 1u : 2u;
         const uint32_t parse_block_threads = 32u * parse_warps_per_block;
