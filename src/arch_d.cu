@@ -4026,7 +4026,8 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t lpw = 1u,
     uint32_t use_cas_claim = 0u,
     ParseTraceRec* __restrict__ d_trace = nullptr,
-    uint32_t debug_jid = UINT32_MAX)
+    uint32_t debug_jid = UINT32_MAX,
+    uint32_t debug_sched = 0u)
 {
     uint32_t lane = threadIdx.x & 31u;
     uint32_t w_in_blk = threadIdx.x >> 5;
@@ -4346,14 +4347,17 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         first_primary = false;
 
         uint32_t jid = d_sorted_job_idx ? d_sorted_job_idx[fslot] : fslot;
+        if (debug_sched) printf("[PARSE-SCHED] claim fslot=%u jid=%u\\n", fslot, jid);
         if (d_job_par_id) {
             if (use_cas_claim) {
                 if (*((volatile uint32_t*)&d_job_par_id[jid]) != UINT32_MAX ||
                     atomicCAS(&d_job_par_id[jid], UINT32_MAX, 0xFFFFFFFBu) != UINT32_MAX) {
+                    if (debug_sched) printf("[PARSE-SCHED] skip fslot=%u jid=%u claim=0x%x\\n", fslot, jid, d_job_par_id[jid]);
                     if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
                     continue;
                 }
             } else if (d_job_par_id[jid] != UINT32_MAX) {
+                if (debug_sched) printf("[PARSE-SCHED] skip fslot=%u jid=%u claim=0x%x\\n", fslot, jid, d_job_par_id[jid]);
                 if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
                 continue;
             }
@@ -4366,7 +4370,9 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         }
         if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
 
+        if (debug_sched) printf("[PARSE-SCHED] run fslot=%u jid=%u\\n", fslot, jid);
         run_full_func(jid, nullptr);
+        if (debug_sched) printf("[PARSE-SCHED] done fslot=%u jid=%u err=%d\\n", fslot, jid, d_jobs[jid].error_code);
         if (is_heavy) atomicSub(&d_sm_heavy[smid], 1u);
     }
 }
@@ -6016,7 +6022,8 @@ void gpu_run_backend_arch_d(
                     sm_cnt, d_sm_heavy, d_heavy_armed, phase,
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
                     d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
-                    d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr);
+                    d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
+                    (single_worker && getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u);
             } else {
                 k_arch_d_parse_to_ir<false, false><<<grid_n, bdim>>>(
                     ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
@@ -6024,7 +6031,8 @@ void gpu_run_backend_arch_d(
                     sm_cnt, d_sm_heavy, d_heavy_armed, phase,
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
                     d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
-                    d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr);
+                    d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
+                    (single_worker && getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u);
             }
             if (debug_parse) {
                 GPU_CHECK(gpu_runtime::last_error());
