@@ -11,6 +11,7 @@
 #include "host_elf_merge.hpp"
 #ifdef GPUCC_USE_HIP
 #include "gpu_arch_d_primitives.cuh"
+#include "gpu_arch_d_hip_compat.cuh"
 #else
 #include <cub/cub.cuh>
 #endif
