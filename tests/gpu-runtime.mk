@@ -29,3 +29,9 @@ scan-test: build/scan-test-$(BACKEND)-$(GPU_ARCH)
 build/scan-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_scan_test.cu src/gpu_scan.cuh src/lex_dfa.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@
+
+.PHONY: group32-test
+group32-test: build/group32-test-$(BACKEND)-$(GPU_ARCH)
+build/group32-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_group32_test.cu src/gpu_group32.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@

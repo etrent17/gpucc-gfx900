@@ -63,3 +63,7 @@ runtime-extended-test:
 .PHONY: scan-test
 scan-test:
 	$(MAKE) -f tests/gpu-runtime.mk scan-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: group32-test
+group32-test:
+	$(MAKE) -f tests/gpu-runtime.mk group32-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
