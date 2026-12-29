@@ -85,8 +85,8 @@ int main() {
     GPU_CHECK(gpu_runtime::copy(bytes.data(),dbuf,size,gpu_runtime::device_to_host));
     GPU_CHECK(gpu_runtime::copy(&desc,dout,sizeof(desc),gpu_runtime::device_to_host));
     if(bytes[0]!=0x7f || bytes[1]!='E' || bytes[2]!='L' || bytes[3]!='F' ||
-       desc.text_off+sizeof(code)>size ||
-       std::memcmp(bytes.data()+desc.text_off,code,sizeof(code))!=0) {
+       desc.text_off+sizeof(expected)>size ||
+       std::memcmp(bytes.data()+desc.text_off,expected,sizeof(expected))!=0) {
         std::puts("FAIL ELF magic or emitted text"); return 1;
     }
     std::FILE* fp=std::fopen("build/arch-d-integrated-gfx900.o","wb");
