@@ -79,3 +79,7 @@ host-vfs-test:
 .PHONY: preprocessor-compile-test
 preprocessor-compile-test:
 	$(MAKE) -f tests/gpu-runtime.mk preprocessor-compile-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: preprocessor-fixture-test
+preprocessor-fixture-test:
+	$(MAKE) -f tests/gpu-runtime.mk preprocessor-fixture-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
