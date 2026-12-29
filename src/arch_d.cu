@@ -5406,7 +5406,7 @@ void gpu_run_backend_arch_d(
     {
         static bool s_carveout_set = false;
         if (!s_carveout_set) {
-            cudaFuncSetAttribute(k_arch_d_decl_deferred_structs_fast, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+            cudaFuncSetAttribute((const void*)k_arch_d_decl_deferred_structs_fast, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
             s_carveout_set = true;
         }
     }

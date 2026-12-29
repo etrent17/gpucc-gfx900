@@ -13,6 +13,12 @@ struct DeviceRadixSort {
                                               static_cast<size_t>(count));
     }
 };
+struct DeviceReduce {
+    template<class T>
+    static gpu_runtime::Error Sum(void* tmp, size_t& bytes, const T* input, T* output, int count) {
+        return rocprim::reduce(tmp, bytes, input, output, T(0), static_cast<size_t>(count), rocprim::plus<T>());
+    }
+};
 struct DeviceScan {
     template<class T>
     static gpu_runtime::Error ExclusiveSum(
