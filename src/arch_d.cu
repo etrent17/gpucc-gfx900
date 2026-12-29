@@ -9,7 +9,11 @@
 #include "gpu_elf.cuh"
 #include "host_asm_emit.hpp"
 #include "host_elf_merge.hpp"
+#ifdef GPUCC_USE_HIP
+#include "gpu_arch_d_primitives.cuh"
+#else
 #include <cub/cub.cuh>
+#endif
 #include <chrono>
 #include <memory>
 #include <unordered_set>
