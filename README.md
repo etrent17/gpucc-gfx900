@@ -3,162 +3,86 @@
 </p>
 
 <p align="center">
-  <strong>Experimental AMD gfx900 / HIP port of gpucc, currently brought up on Radeon Pro WX 9100.</strong>
+  <strong>AMD gfx900 / HIP port of gpucc — production Architecture D bring-up validated on WX 9100.</strong>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/backend-HIP%20%2F%20ROCm-orange" alt="HIP / ROCm">
   <img src="https://img.shields.io/badge/target-gfx900-red" alt="gfx900">
-  <img src="https://img.shields.io/badge/status-port%20in%20progress-yellow" alt="Port in progress">
+  <img src="https://img.shields.io/badge/status-stage%204%20validated-green" alt="Stage 4 validated">
 </p>
 
 ---
 
 # gpucc-gfx900
 
-This repository is an **AMD gfx900 / HIP port of the original [gpucc](https://github.com/kriskowal/gpucc) project**. gpucc is an experimental C99 / GNU-C compiler whose preprocessing, lexing, structural indexing, parsing, optimization, x86-64 code generation, and ELF emission are designed to execute on the GPU.
-
-The goal of this fork is to preserve that compiler architecture while bringing the GPU pipeline up on AMD Vega 10 through HIP/ROCm. The CUDA implementation remains the reference path; the AMD work is being developed incrementally and validated on real hardware before later compiler stages are ported.
-
-> [!IMPORTANT]
-> This is an active port, **not a claim of complete gfx900 compiler support**. The runtime and first frontend stage are working, but the lexer, complete structural-indexing pipeline, Architecture D backend, and end-to-end compiler have not yet been validated through HIP.
+An AMD gfx900-only HIP/ROCm port of the original [gpucc](https://github.com/kriskowal/gpucc) project, preserving its GPU-native C compiler architecture. The production pipeline runs GPU preprocessing, lexing, structural indexing, declarations, deferred signatures, parsing/IR, x86-64 lowering and ELF emission, followed by host linking and CPU execution.
 
 ## Tested hardware
 
-Current development and hardware validation use **Radeon Pro WX 9100 / gfx900** as reported to the software stack.
+AMD Instinct MI25 boards flashed with Radeon Pro WX 9100 VBIOS, exposed as WX 9100-class gfx900 devices. Other firmware, GPU and ROCm configurations are not certified.
 
-The physical boards used for bring-up originated as AMD Instinct MI25 boards and are flashed with a WX 9100 VBIOS. Because the firmware, driver and HIP runtime expose the cards as WX 9100-class gfx900 devices, **WX 9100 is the configuration this port is currently being built and tested against**.
+## Build
 
-The port should not yet be interpreted as validation of every Vega 10 board, firmware combination, ROCm release, or operating environment.
-
-## Current status
-
-| Area | gfx900 status |
-|---|---|
-| HIP compiler targeting gfx900 | **Validated** |
-| HIP device enumeration and kernel execution | **Validated** |
-| Portable CUDA/HIP runtime boundary | **Validated** |
-| Memory allocation/copies/events/pinned memory | **Validated** |
-| Original GPUCC device kernel | **Validated** |
-| Host VFS upload path | **Validated** |
-| CUB/rocPRIM portable prefix scans | **Validated** |
-| Ordered DFA monoid scan | **Validated** |
-| Logical 32-lane collectives on wave64 | **Validated** |
-| Production GPU preprocessor compilation | **Validated** |
-| Real GPU preprocessing on WX 9100 | **Validated — focused macro/include/multi-TU fixtures** |\n| Integrated frontend (VFS → preprocessor → lexer → indexer) | **Validated — single- and two-TU fixtures, 20/20 repeated executions** |
-| Production lexer | **Validated — focused fixtures and integration** |
-| Production structural indexer | **Validated — focused fixtures and integration** |
-| Architecture D compiler backend | Not yet ported/validated |
-| End-to-end C → x86-64 object compilation | Not yet available through HIP |
-
-See [docs/gfx900-port-status.md](docs/gfx900-port-status.md) for the detailed bring-up record.
-
-## What has actually run on gfx900
-
-The production Host VFS, preprocessor, lexer, and structural indexer have now passed integrated single- and two-TU correctness fixtures on WX 9100-class gfx900 hardware. The user reported 10 consecutive passes of each fixture (20/20) and a subsequent passing 12-target regression suite.
-
-The fixture exercises:
-
-- object-like macro definition and expansion;
-- function-like macro expansion;
-- conditional preprocessing with `#if`, `#else`, and `#endif`;
-- VFS upload to the GPU;
-- GPU preprocessing through the ported production code;
-- device-to-host retrieval and validation of the resulting C source.
-
-An observed run completed in approximately **132 ms**, but this is **not a benchmark**. The fixture is currently built with `-O0`, includes bring-up/initialization work, and uses correctness-first compatibility implementations. Performance work is intentionally deferred until correctness is broader.
-
-## Build and validation targets
-
-The AMD test path separates backend selection from architecture selection:
+Use Linux on an x86-64 host, a working AMD driver and HIP/ROCm toolchain that supports gfx900, rocPRIM headers, GNU Make, GCC and binutils. Check that the runtime enumerates the GPU and hipcc accepts gfx900. No CUDA toolkit or nvcc is required.
 
 ```bash
-make BACKEND=hip GPU_ARCH=gfx900 hip-smoke
-make BACKEND=hip GPU_ARCH=gfx900 runtime-test
-make BACKEND=hip GPU_ARCH=gfx900 runtime-extended-test
-make BACKEND=hip GPU_ARCH=gfx900 scan-test
-make BACKEND=hip GPU_ARCH=gfx900 group32-test
-make BACKEND=hip GPU_ARCH=gfx900 common-test
-make BACKEND=hip GPU_ARCH=gfx900 host-vfs-test
-make BACKEND=hip GPU_ARCH=gfx900 kernel-test
-make BACKEND=hip GPU_ARCH=gfx900 preprocessor-compile-test
-make BACKEND=hip GPU_ARCH=gfx900 preprocessor-fixture-test
+make clean
+make GPU_ARCH=gfx900
+./build/gpucc-gfx900 --help
 ```
 
-The original full CUDA compiler build remains separate. A CUDA Makefile dry run has been checked during the port, but a complete CUDA hardware regression has not yet been performed on this fork.
+The default compiler is build/gpucc-gfx900; the client is build/gpucc-client. Architecture D is the only supported backend. HIPCC can override the default /opt/rocm/bin/hipcc path.
 
-## Port architecture
+## End-to-end smoke test
 
-The port is deliberately introducing compatibility boundaries rather than mechanically translating the whole CUDA codebase:
-
-```text
-Original GPUCC compiler algorithms
-              |
-       shared source code
-              |
-   +----------+----------+
-   |                     |
-CUDA runtime/CUB      HIP runtime/rocPRIM
-   |                     |
-NVIDIA warp32       logical 32-lane groups
-                      on AMD wave64
+```bash
+printf 'int answer(void){return 42;}\n' > /tmp/gpucc-answer.c
+./build/gpucc-gfx900 /tmp/gpucc-answer.c -c -o /tmp/gpucc-answer.o
+cc tests/arch_d_integrated_harness.c /tmp/gpucc-answer.o -o /tmp/gpucc-answer-test
+/tmp/gpucc-answer-test
 ```
 
-Key additions include:
+Expected: Integrated GPUCC gfx900 answer() = 42.
 
-- `src/gpu_runtime.cuh` — CUDA/HIP runtime abstraction;
-- `src/gpu_scan.cuh` — CUB/rocPRIM scan abstraction;
-- `src/gpu_group32.cuh` — logical 32-lane collective boundary;
-- `src/lex_dfa.cuh` — shared lexical DFA implementation;
-- shared token and portable kernel headers used by production code and focused tests.
+## Validation
 
-## Known issues
+```bash
+make hip-smoke runtime-test runtime-extended-test kernel-test scan-test group32-test common-test host-vfs-test sort-test block-test
+make preprocessor-compile-test preprocessor-fixture-test preprocessor-include-fixture-test preprocessor-lexical-fixture-test preprocessor-multitu-fixture-test lexer-compile-test lexer-fixture-test indexer-compile-test indexer-fixture-test frontend-fixture-test frontend-multitu-fixture-test
+make arch-d-warp32-extended-test arch-d-warp32-divergence-test
+make -f tests/arch-d-reloc.mk arch-d-reloc-link-test
+```
 
-Four production preprocessor kernels currently emit AMD occupancy warnings because CUDA-oriented `__launch_bounds__` targets do not map directly to gfx900 resource usage. They compile and the controlled preprocessing fixture executes correctly, so these are being treated as optimization/resource-tuning work rather than correctness blockers.
+## Stage 4 — production Architecture D acceptance (2026-12-29)
 
-The logical 32-lane compatibility layer is also correctness-first. In particular, the current `match_any` implementation is intentionally conservative and should be optimized only after broader frontend correctness is established.
+**Result: passed on the reported WX 9100-class gfx900 hardware.** The default HIP build links the production frontend, Architecture D and CLI. The GPU pipeline produces x86-64 ELF objects for host linking and CPU execution.
+
+- Clean default build and CLI help passed.
+- Constant return, arithmetic, local initialization and same-TU calls returned 42 through the host harness after diagnostic synchronization was removed.
+- External helper relocation and host linking, plus production two-TU compilation and linking, passed.
+- Full-participation warp32 and masked divergence/reconvergence (64 launches) passed. The validated unsuffixed HIP implementation is enabled by default via GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE; shuffles require participating source lanes and do not implement arbitrary CUDA mask synchronization.
+- Stage 2/3 regression targets and selected Stage 4 primitives, IR, ELF, arithmetic, local and relocation targets passed, as reported by the hardware operator.
+- Unsupported Architecture A was rejected with exit 127.
+- The standalone call diagnostic is excluded from acceptance because it skips production deferred-function signature resolution; production calls passed.
+
+Acceptance is focused, not full C99/GNU-C conformance, daemon validation, large-codebase support or performance certification. CUDA is not a supported production backend in this fork. Existing occupancy warnings and correctness-first -O0 production build remain; no AMD benchmark claims are made. Exact ROCm version and complete logs were not captured in this record.
 
 ## Roadmap
 
-Stage 3 frontend functional acceptance is complete; Stage 4 backend bring-up is next:
+Stages 1–4: toolchain, runtime, integrated frontend and production backend functional acceptance complete. Next: broader language conformance, real codebases, resource/occupancy tuning and reproducible performance benchmarks.
 
-- [x] Prove the gfx900 HIP toolchain.
-- [x] Establish a portable runtime and execute an original GPUCC kernel.
-- [x] Port runtime operations, scans, DFA support, and logical 32-lane collectives.
-- [x] Port the Host VFS boundary.
-- [x] Compile the production GPU preprocessor for gfx900.
-- [x] Execute and validate the first real preprocessing fixture.
-- [x] Expand preprocessor correctness fixtures: includes, guards, nested macros, `#undef`, stringification, token pasting, comments and escapes.
-- [x] Port and validate lexer/token output.
-- [x] Port and validate the production structural indexer in focused fixtures.\n- [x] Integrate VFS, preprocessor, lexer and indexer; validate single- and multi-TU fixtures and repeated runs.
-- [ ] Bring up Architecture D.
-- [ ] Compile and run a small C program end-to-end through the HIP path.
-- [ ] Run broader correctness suites and real codebases.
-- [ ] Benchmark only after correctness is established.
+## Upstream credit and documentation
 
-The staged plan is in [docs/amd-gfx900-port-plan.md](docs/amd-gfx900-port-plan.md).
+The original GPUCC compiler algorithms, architecture, CUDA implementation and original benchmarks are upstream work. Retained CUDA source and documentation are reference material, not a supported build path or AMD performance evidence.
 
-## Upstream project
-
-This fork exists because of the original gpucc implementation and its GPU-native compiler architecture. The original CUDA code, architecture documentation, benchmarks, daemon design, kernel work, and compiler implementation are upstream work and remain the technical foundation of this port.
-
-For the original CUDA architecture and results retained in this fork, see:
-
-- [docs/architecture.md](docs/architecture.md)
-- [docs/benchmarks.md](docs/benchmarks.md)
-- [docs/linux-kernel.md](docs/linux-kernel.md)
-- [docs/daemon.md](docs/daemon.md)
-
-AMD-specific results in this README apply only to this port and its explicitly tested gfx900 configuration.
-
-## Documentation
-
-- [gfx900 port status](docs/gfx900-port-status.md) — validated milestones, tests, limitations and current frontier
-- [AMD gfx900 port plan](docs/amd-gfx900-port-plan.md) — staged porting plan
-- [Stage 3 preprocessor audit](docs/stage3-preprocessor-audit.md) — original CUDA dependency inventory
-- [Architecture](docs/architecture.md) — original GPUCC pipeline
-- [Benchmarks](docs/benchmarks.md) — original CUDA benchmark documentation
+- [Port status](docs/gfx900-port-status.md)
+- [Stage 4 host-driver audit](docs/gfx900-stage4-full-host-port-audit.md)
+- [Port plan](docs/amd-gfx900-port-plan.md)
+- [Original architecture](docs/architecture.md)
+- [Original benchmarks](docs/benchmarks.md)
+- [Original daemon design](docs/daemon.md)
 
 ## License
 

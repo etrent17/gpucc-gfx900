@@ -150,7 +150,7 @@ static bool parse_cli_opts(int argc, char** argv, CliOpts& opt) {
         else if (a == "--arch=A" || a == "--arch=a" ||
                  a == "--arch=B" || a == "--arch=b" ||
                  a == "--arch=C" || a == "--arch=c") {
-            fprintf(stderr, "gpucc-gfx900: only Architecture D is supported on HIP\\n");
+            fprintf(stderr, "gpucc-gfx900: only Architecture D is supported on HIP\n");
             return false;
         }
 #endif

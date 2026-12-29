@@ -1,6 +1,6 @@
 # gfx900 Stage 4.9a — Full Architecture D HIP host-driver audit
 
-Status: source audit complete; linked full-driver execution **not yet validated**.
+Status: historical source audit; Stage 4 production acceptance subsequently passed (see final record below).
 
 ## Goal
 Port the existing production Architecture D orchestration to HIP rather than adding fixture-specific declaration/type workarounds. Preserve the CUDA implementation and original upstream attribution.
@@ -30,3 +30,17 @@ Identify and add a HIP-linked executable target using the existing production co
 
 ## Acceptance
 Production end-to-end C compilation and CPU execution for constants, arithmetic, locals, same-TU calls, external calls, and multiple translation units; Stage 2/3/4 regression gates; documented CUDA verification limits. Merge requires explicit user approval.
+
+## Stage 4 — production Architecture D acceptance (2026-12-29)
+
+**Result: passed on the reported WX 9100-class gfx900 hardware.** The default HIP build links the production frontend, Architecture D and CLI. The GPU pipeline produces x86-64 ELF objects for host linking and CPU execution.
+
+- Clean default build and CLI help passed.
+- Constant return, arithmetic, local initialization and same-TU calls returned 42 through the host harness after diagnostic synchronization was removed.
+- External helper relocation and host linking, plus production two-TU compilation and linking, passed.
+- Full-participation warp32 and masked divergence/reconvergence (64 launches) passed. The validated unsuffixed HIP implementation is enabled by default via GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE; shuffles require participating source lanes and do not implement arbitrary CUDA mask synchronization.
+- Stage 2/3 regression targets and selected Stage 4 primitives, IR, ELF, arithmetic, local and relocation targets passed, as reported by the hardware operator.
+- Unsupported Architecture A was rejected with exit 127.
+- The standalone call diagnostic is excluded from acceptance because it skips production deferred-function signature resolution; production calls passed.
+
+Acceptance is focused, not full C99/GNU-C conformance, daemon validation, large-codebase support or performance certification. CUDA is not a supported production backend in this fork. Existing occupancy warnings and correctness-first -O0 production build remain; no AMD benchmark claims are made. Exact ROCm version and complete logs were not captured in this record.
