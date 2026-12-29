@@ -4029,7 +4029,8 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t debug_jid = UINT32_MAX,
     uint32_t debug_sched = 0u,
     uint32_t debug_no_owner = 0u,
-    uint32_t debug_serialize_funcs = 0u)
+    uint32_t debug_serialize_funcs = 0u,
+    uint32_t debug_serialize_bulk = 0u)
 {
     uint32_t lane = threadIdx.x & 31u;
     uint32_t w_in_blk = threadIdx.x >> 5;
@@ -4340,6 +4341,11 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
             }
         }
         // 4. Bulk functions!
+        uint32_t* bulk_lock = (debug_serialize_bulk && d_sm_heavy) ? (d_sm_heavy + 261u) : nullptr;
+        if (bulk_lock) {
+            while (atomicCAS(bulk_lock, 0u, 1u) != 0u) __nanosleep(256u);
+            __threadfence();
+        }
         uint32_t fslot = atomicAdd(d_next_job, 1u);
         if (fslot >= num_jobs) {
             // Check if all skeletons finished AND all ready chunks drained
@@ -4347,9 +4353,11 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
                 (!d_heavy_armed || *((volatile uint32_t*)&d_heavy_armed[3]) >= rem_solo)) {
                 uint32_t any_m = 0u;
                 for (uint32_t w = 0u; w < (PAR_MAX_FUNCS >> 5); w++) any_m |= *((volatile uint32_t*)&d_par_sched[2u + w]);
-                if (!any_m) break;
+                if (!any_m) { if (bulk_lock) atomicExch(bulk_lock, 0u); break; }
+                if (bulk_lock) atomicExch(bulk_lock, 0u);
                 continue; // grab remaining chunk right away!
             }
+            if (bulk_lock) atomicExch(bulk_lock, 0u);
             __nanosleep(2048u);
             continue;
         }
@@ -4365,11 +4373,13 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
                     atomicCAS(&d_job_par_id[jid], UINT32_MAX, 0xFFFFFFFBu) != UINT32_MAX) {
                     if (debug_sched) printf("[PARSE-SCHED] skip fslot=%u jid=%u claim=0x%x\\n", fslot, jid, d_job_par_id[jid]);
                     if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
+                    if (bulk_lock) atomicExch(bulk_lock, 0u);
                     continue;
                 }
             } else if (d_job_par_id[jid] != UINT32_MAX) {
                 if (debug_sched) printf("[PARSE-SCHED] skip fslot=%u jid=%u claim=0x%x\\n", fslot, jid, d_job_par_id[jid]);
                 if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
+                if (bulk_lock) atomicExch(bulk_lock, 0u);
                 continue;
             }
         }
@@ -4397,6 +4407,7 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         if (debug_sched) printf("[PARSE-SCHED] done fslot=%u jid=%u err=%d ir_bump_after=%u\\n",
                                 fslot, jid, d_jobs[jid].error_code, *d_ir_bump);
         if (is_heavy) atomicSub(&d_sm_heavy[smid], 1u);
+        if (bulk_lock) { __threadfence(); atomicExch(bulk_lock, 0u); }
     }
 }
 
@@ -6052,7 +6063,8 @@ void gpu_run_backend_arch_d(
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
                     (getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
                     (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u,
-                    getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u);
+                    getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u),
+                    getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u);
             } else {
                 k_arch_d_parse_to_ir<false, false><<<grid_n, bdim>>>(
                     ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
@@ -6063,7 +6075,8 @@ void gpu_run_backend_arch_d(
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
                     (getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
                     (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u,
-                    getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u);
+                    getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u),
+                    getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u);
             }
             if (debug_parse) {
                 GPU_CHECK(gpu_runtime::last_error());
