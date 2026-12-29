@@ -212,13 +212,13 @@ struct DaemonState {
     }
 
     void init_once() {
-        cudaFree(0);
-        CUDA_CHECK(cudaDeviceSetLimit(cudaLimitStackSize, 49152));
+        hipFree(nullptr);
+        CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, 49152));
         (void)gpu_dev_info();
         bool high_vram = (gpu_dev_info().vram_bytes >= (20ULL << 30));
         h_pinned_cap = high_vram ? (160ULL * 1024 * 1024) : (64ULL * 1024 * 1024);
-        CUDA_CHECK(cudaMallocHost(&h_pinned[0], h_pinned_cap));
-        CUDA_CHECK(cudaMallocHost(&h_pinned[1], h_pinned_cap));
+        CUDA_CHECK(hipHostMalloc(&h_pinned[0], h_pinned_cap));
+        CUDA_CHECK(hipHostMalloc(&h_pinned[1], h_pinned_cap));
         // Pre-allocate pinned host upload buffer (64MB) for 24 GB/s VFS H2D!
         vfs_cache.ensure_pinned_upload(64ULL * 1024 * 1024);
         // Pre-warm host VFS thread pool
@@ -228,7 +228,7 @@ struct DaemonState {
     void release_big_gpu_pools_if_low_vram(size_t num_tus) {
         if (num_tus < 256 && last_big_tus < 256) return;
         size_t free_b = 0, total_b = 0;
-        if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) return;
+        if (hipMemGetInfo(&free_b, &total_b) != hipSuccess) return;
         // Keep VRAM pools 100% hot across repeated runs of the same project!
         // Only release pools if switching between different giant projects (or critically low VRAM < 512 MiB).
         bool same_giant = (num_tus >= 256 && num_tus == last_big_tus);
@@ -237,11 +237,11 @@ struct DaemonState {
                             (!same_giant && free_b < (512ULL << 20)) ||
                             (free_b < (64ULL << 20));
         if (switching_giant || critical_low) {
-            if (ts.d_src) cudaFree(ts.d_src);
+            if (ts.d_src) hipFree(ts.d_src);
             if (ts.d_kind) {
-                cudaFree(ts.d_kind); cudaFree(ts.d_off); cudaFree(ts.d_len); cudaFree(ts.d_val);
-                cudaFree(ts.d_flags); cudaFree(ts.d_match); cudaFree(ts.d_depth);
-                if (ts.d_line) cudaFree(ts.d_line);
+                hipFree(ts.d_kind); hipFree(ts.d_off); hipFree(ts.d_len); hipFree(ts.d_val);
+                hipFree(ts.d_flags); hipFree(ts.d_match); hipFree(ts.d_depth);
+                if (ts.d_line) hipFree(ts.d_line);
             }
             ts = {}; // zero ALL pointers cleanly (never double-cudaFree!)
             invalidate_vram_caches();
@@ -253,8 +253,8 @@ struct DaemonState {
 
     TuDesc* ensure_d_tus(size_t n) {
         if (n > d_tus_cap) {
-            if (d_tus) CUDA_CHECK(cudaFree(d_tus));
-            CUDA_CHECK(cudaMalloc(&d_tus, sizeof(TuDesc) * n));
+            if (d_tus) CUDA_CHECK(hipFree(d_tus));
+            CUDA_CHECK(hipMalloc(&d_tus, sizeof(TuDesc) * n));
             d_tus_cap = n;
         }
         return d_tus;
@@ -262,8 +262,8 @@ struct DaemonState {
 
     int8_t* ensure_d_pch_id(size_t n) {
         if (n > d_pch_id_cap) {
-            if (d_tu_pch_id) CUDA_CHECK(cudaFree(d_tu_pch_id));
-            CUDA_CHECK(cudaMalloc(&d_tu_pch_id, n));
+            if (d_tu_pch_id) CUDA_CHECK(hipFree(d_tu_pch_id));
+            CUDA_CHECK(hipMalloc(&d_tu_pch_id, n));
             d_pch_id_cap = n;
         }
         return d_tu_pch_id;
@@ -377,8 +377,8 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     std::thread cuda_init_thr;
     if (!daemon) {
         cuda_init_thr = std::thread([]() {
-            cudaFree(0);
-            CUDA_CHECK(cudaDeviceSetLimit(cudaLimitStackSize, 49152));
+            hipFree(nullptr);
+            CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, 49152));
             (void)gpu_dev_info();
         });
     }
@@ -610,7 +610,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     }
 
     // Fast D2H host buffers:
-    // - In daemon mode: persistent cudaMallocHost buffers stay hot -> 0ms alloc, 24.9 GB/s PCIe Gen4 D2H!
+    // - In daemon mode: persistent hipHostMalloc buffers stay hot -> 0ms alloc, 24.9 GB/s PCIe Gen4 D2H!
     // - On cold start: allocate mmap + MADV_HUGEPAGE + parallel pre-fault on a pure-CPU background thread!
     //   ZERO CUDA driver calls -> ZERO CUDA mutex contention with PCH/Decl -> 13 GB/s D2H (8-9ms vs 80ms)!
     uint8_t* h_pinned[2] = {nullptr, nullptr};
@@ -659,7 +659,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
             if (bg_pin_thr.joinable()) bg_pin_thr.join();
             for (int s = 0; s < n_slots; s++) {
                 if (h_pinned[s]) {
-                    if (cudaHostRegister(h_pinned[s], h_pinned_cap, cudaHostRegisterDefault) == cudaSuccess) {
+                    if (hipHostRegister(h_pinned[s], h_pinned_cap, hipHostRegisterDefault) == hipSuccess) {
                         h_pinned_registered = true;
                     }
                 }
@@ -726,7 +726,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     int8_t* d_tu_pch_id = nullptr;
     if (active_pch && active_pch->num_pchs > 0) {
         if (daemon) d_tu_pch_id = daemon->ensure_d_pch_id(opt.batch_size);
-        else CUDA_CHECK(cudaMalloc(&d_tu_pch_id, opt.batch_size));
+        else CUDA_CHECK(hipMalloc(&d_tu_pch_id, opt.batch_size));
     }
 
     std::thread writer_thr;
@@ -735,7 +735,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
 
     TuDesc* d_tus = nullptr;
     if (daemon) d_tus = daemon->ensure_d_tus(opt.batch_size);
-    else CUDA_CHECK(cudaMalloc(&d_tus, sizeof(TuDesc) * opt.batch_size));
+    else CUDA_CHECK(hipMalloc(&d_tus, sizeof(TuDesc) * opt.batch_size));
 
     TokenStreamSoA local_ts{};
     TokenStreamSoA& ts = daemon ? daemon->ts : local_ts;
@@ -754,11 +754,11 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
             h_tus[i].tu_id = i;
             h_tus[i].vfs_file_id = all_tu_fids[orig_idx];
         }
-        CUDA_CHECK(cudaMemcpy(d_tus, h_tus.data(), sizeof(TuDesc) * w_count, cudaMemcpyHostToDevice));
+        CUDA_CHECK(hipMemcpy(d_tus, h_tus.data(), sizeof(TuDesc) * w_count, hipMemcpyHostToDevice));
         if (d_tu_pch_id) {
             std::vector<int8_t> h_pch_ids(w_count);
             for (uint32_t i = 0; i < w_count; i++) h_pch_ids[i] = pch_plan.tu_pch_id[wave_order[w_start + i]];
-            CUDA_CHECK(cudaMemcpy(d_tu_pch_id, h_pch_ids.data(), w_count, cudaMemcpyHostToDevice));
+            CUDA_CHECK(hipMemcpy(d_tu_pch_id, h_pch_ids.data(), w_count, hipMemcpyHostToDevice));
         }
         auto tw_s1 = std::chrono::high_resolution_clock::now();
 
@@ -958,16 +958,16 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     }
 
     join_bg_pin();
-    if (local_ts.d_src) cudaFree(local_ts.d_src);
+    if (local_ts.d_src) hipFree(local_ts.d_src);
     if (local_ts.d_kind) {
-        cudaFree(local_ts.d_kind); cudaFree(local_ts.d_off); cudaFree(local_ts.d_len); cudaFree(local_ts.d_val);
-        cudaFree(local_ts.d_flags); cudaFree(local_ts.d_match); cudaFree(local_ts.d_depth); cudaFree(local_ts.d_line);
+        hipFree(local_ts.d_kind); hipFree(local_ts.d_off); hipFree(local_ts.d_len); hipFree(local_ts.d_val);
+        hipFree(local_ts.d_flags); hipFree(local_ts.d_match); hipFree(local_ts.d_depth); hipFree(local_ts.d_line);
     }
-    if (d_tu_pch_id) cudaFree(d_tu_pch_id);
+    if (d_tu_pch_id) hipFree(d_tu_pch_id);
     gpu_release_multi_pch(local_pch_ctx);
-    cudaFree(d_tus);
-    if (h_pinned[0]) { if (h_pinned_registered) cudaHostUnregister(h_pinned[0]); if (h_pinned_is_mmap) ::munmap(h_pinned[0], h_pinned_cap); else cudaFreeHost(h_pinned[0]); }
-    if (h_pinned[1]) { if (h_pinned_registered) cudaHostUnregister(h_pinned[1]); if (h_pinned_is_mmap) ::munmap(h_pinned[1], h_pinned_cap); else cudaFreeHost(h_pinned[1]); }
+    hipFree(d_tus);
+    if (h_pinned[0]) { if (h_pinned_registered) hipHostUnregister(h_pinned[0]); if (h_pinned_is_mmap) ::munmap(h_pinned[0], h_pinned_cap); else hipHostFree(h_pinned[0]); }
+    if (h_pinned[1]) { if (h_pinned_registered) hipHostUnregister(h_pinned[1]); if (h_pinned_is_mmap) ::munmap(h_pinned[1], h_pinned_cap); else hipHostFree(h_pinned[1]); }
     gpu_arch_d_release_pool();
     gpu_frontend_release_cache();
     HostVfsBuilder::free_gpu(vfs);
