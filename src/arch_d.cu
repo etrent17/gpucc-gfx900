@@ -4236,6 +4236,18 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         return;
     }
 
+    // Diagnostic direct dispatch before any Phase-1 HW_ID/SM scheduler prologue.
+    if (debug_phase1_jid != UINT32_MAX) {
+        if (wid == 0u) {
+            if (debug_sched) printf("[PARSE-SCHED] pre-smid-direct jid=%u ir_bump_before=%u scratch_wid=%u\\n",
+                                    debug_phase1_jid, *d_ir_bump, wid);
+            run_full_func(debug_phase1_jid, nullptr);
+            if (debug_sched) printf("[PARSE-SCHED] pre-smid-direct-done jid=%u err=%d ir_bump_after=%u\\n",
+                                    debug_phase1_jid, d_jobs[debug_phase1_jid].error_code, *d_ir_bump);
+        }
+        return;
+    }
+
     // Phase 1: FUSED Skeletons + Solo-SM Heavy Funcs + Dynamic Chunks + Bulk across ALL 82 SMs AT t=0!
     // Eliminates the entire serial `skel` barrier (~7-10ms/wave)!
     uint32_t smid = 0u;
@@ -4264,16 +4276,6 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
 #endif
     if (debug_sched) printf("[PARSE-SCHED] smid=%u primary=%u owner_bypass=%u\\n",
                             smid, (unsigned)is_sm_primary, debug_no_owner);
-    if (debug_phase1_jid != UINT32_MAX) {
-        if (wid == 0u) {
-            if (debug_sched) printf("[PARSE-SCHED] phase1-direct jid=%u ir_bump_before=%u scratch_wid=%u\\n",
-                                    debug_phase1_jid, *d_ir_bump, wid);
-            run_full_func(debug_phase1_jid, nullptr);
-            if (debug_sched) printf("[PARSE-SCHED] phase1-direct-done jid=%u err=%d ir_bump_after=%u\\n",
-                                    debug_phase1_jid, d_jobs[debug_phase1_jid].error_code, *d_ir_bump);
-        }
-        return;
-    }
     if (debug_sched) printf("[PARSE-SCHED] pre-total-top wid=%u next=%u\\n", wid, *d_next_job);
     const uint32_t total_top = n_par_funcs + n_solo_total;
     const uint32_t drain_lim = (n_solo_cap > 0u && solo_drain_lim < n_solo_total) ? solo_drain_lim : ((n_solo_cap > 0u) ? n_solo_total : 0u);
