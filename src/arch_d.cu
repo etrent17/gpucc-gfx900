@@ -4236,8 +4236,14 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     smid &= 127u;
 
     uint32_t* d_sm_owner = d_sm_heavy ? (d_sm_heavy + 132) : nullptr;
+#ifdef GPUCC_USE_HIP
+    // gfx900: the CUDA-style per-SM owner election is not safe on the wave64 HIP path.
+    // Treat each active parser worker as primary; solo-SM scheduling is already gated separately.
+    bool is_sm_primary = true;
+#else
     bool is_sm_primary = debug_no_owner ? true
                                         : ((!d_sm_owner) ? true : (atomicCAS(&d_sm_owner[smid], 0u, 1u) == 0u));
+#endif
     if (debug_sched) printf("[PARSE-SCHED] smid=%u primary=%u owner_bypass=%u\\n",
                             smid, (unsigned)is_sm_primary, debug_no_owner);
     const uint32_t total_top = n_par_funcs + n_solo_total;
@@ -6194,14 +6200,19 @@ void gpu_run_backend_arch_d(
         if (tr) CUDA_CHECK(cudaEventRecord(pe_st));
 
         // 6. Warp-Parallel Global Post-IR Dead `static inline` Pruning across ALL 82 SMs!
+        const bool debug_post_ir = getenv("GPUCC_POST_IR_DEBUG") != nullptr;
+        if (debug_post_ir) { fprintf(stderr, "[POST-IR] seed launch\\n"); fflush(stderr); }
         k_post_ir_seed<<<num_tus, 128>>>(ts.d_src, d_tus, d_envs, d_jobs, num_tus);
+        if (debug_post_ir) { GPU_CHECK(gpu_runtime::last_error()); GPU_CHECK(gpu_runtime::synchronize()); fprintf(stderr, "[POST-IR] seed pass\\n"); fflush(stderr); }
         uint32_t mark_blocks = (total_funcs + 255u) / 256u;
         for (int iter = 0; iter < 64; iter++) {
             k_post_ir_scan<<<warp_blocks, 128>>>(
                 ts.d_src, d_envs, d_pch_envs_ptr, d_tu_pch_id, d_jobs, d_ir_arena, d_meta,
                 enable_icf ? d_icf_canon : nullptr, enable_icf ? d_icf_ok : nullptr, total_funcs);
+            if (debug_post_ir) { GPU_CHECK(gpu_runtime::last_error()); GPU_CHECK(gpu_runtime::synchronize()); fprintf(stderr, "[POST-IR] scan pass iter=%d\\n", iter); fflush(stderr); }
             CUDA_CHECK(cudaMemsetAsync(d_par_ctrl + 8, 0, sizeof(uint32_t)));
             k_post_ir_mark<<<mark_blocks, 256>>>(d_envs, d_jobs, total_funcs, d_par_ctrl + 8);
+            if (debug_post_ir) { GPU_CHECK(gpu_runtime::last_error()); GPU_CHECK(gpu_runtime::synchronize()); fprintf(stderr, "[POST-IR] mark pass iter=%d\\n", iter); fflush(stderr); }
             uint32_t h_chg = 0;
             CUDA_CHECK(cudaMemcpy(&h_chg, d_par_ctrl + 8, sizeof(uint32_t), cudaMemcpyDeviceToHost));
             if (!h_chg) break;
@@ -6209,7 +6220,9 @@ void gpu_run_backend_arch_d(
         if (enable_icf) {
             k_icf_mark_keep<<<icf_blocks, 256>>>(d_jobs, d_icf_canon, total_funcs);
         }
+        if (debug_post_ir) { fprintf(stderr, "[POST-IR] finalize launch\\n"); fflush(stderr); }
         k_post_ir_finalize<<<num_tus, 128>>>(d_tus, d_envs, d_jobs, d_meta, num_tus);
+        if (debug_post_ir) { GPU_CHECK(gpu_runtime::last_error()); GPU_CHECK(gpu_runtime::synchronize()); fprintf(stderr, "[POST-IR] finalize pass\\n"); fflush(stderr); }
     }
     CUDA_CHECK(cudaEventRecord(P.ev1));
     CUDA_CHECK(cudaEventSynchronize(P.ev1));
