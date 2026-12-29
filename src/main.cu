@@ -246,11 +246,11 @@ struct DaemonState {
                             (!same_giant && free_b < (512ULL << 20)) ||
                             (free_b < (64ULL << 20));
         if (switching_giant || critical_low) {
-            if (ts.d_src) hipFree(ts.d_src);
+            if (ts.d_src) CUDA_CHECK(hipFree(ts.d_src));
             if (ts.d_kind) {
-                hipFree(ts.d_kind); hipFree(ts.d_off); hipFree(ts.d_len); hipFree(ts.d_val);
-                hipFree(ts.d_flags); hipFree(ts.d_match); hipFree(ts.d_depth);
-                if (ts.d_line) hipFree(ts.d_line);
+                CUDA_CHECK(hipFree(ts.d_kind)); CUDA_CHECK(hipFree(ts.d_off)); CUDA_CHECK(hipFree(ts.d_len)); CUDA_CHECK(hipFree(ts.d_val));
+                CUDA_CHECK(hipFree(ts.d_flags)); CUDA_CHECK(hipFree(ts.d_match)); CUDA_CHECK(hipFree(ts.d_depth));
+                if (ts.d_line) CUDA_CHECK(hipFree(ts.d_line));
             }
             ts = {}; // zero ALL pointers cleanly (never double-cudaFree!)
             invalidate_vram_caches();
