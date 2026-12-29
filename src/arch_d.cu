@@ -4025,7 +4025,8 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t* __restrict__ d_def_static_cnt,
     uint32_t lpw = 1u,
     uint32_t use_cas_claim = 0u,
-    ParseTraceRec* __restrict__ d_trace = nullptr)
+    ParseTraceRec* __restrict__ d_trace = nullptr,
+    uint32_t debug_jid = UINT32_MAX)
 {
     uint32_t lane = threadIdx.x & 31u;
     uint32_t w_in_blk = threadIdx.x >> 5;
@@ -4114,6 +4115,13 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
             }
         }
     };
+
+    // Diagnostic-only direct dispatch: one original job ID, one logical worker, no dynamic scheduler.
+    // Host-side GPUCC_PARSE_JOB_DEBUG launches this path serially and synchronizes after every job.
+    if (debug_jid != UINT32_MAX) {
+        if (wid == 0u) run_full_func(debug_jid, nullptr);
+        return;
+    }
 
     auto run_par_chunk = [&](uint32_t cid) {
         ParChunkResult& cr = d_par_chunks[cid];
@@ -6003,6 +6011,62 @@ void gpu_run_backend_arch_d(
             }
         };
 
+        const bool debug_jobs = getenv("GPUCC_PARSE_JOB_DEBUG") != nullptr;
+        if (debug_jobs) {
+            if (n_par_funcs != 0u || n_par_chunks != 0u || enable_dual_lean) {
+                fprintf(stderr, "[PARSE-JOB] unsupported diagnostic state: par_funcs=%u chunks=%u dual_lean=%u\n",
+                        n_par_funcs, n_par_chunks, (unsigned)enable_dual_lean);
+                GPU_CHECK(cudaErrorInvalidValue);
+            }
+            std::vector<uint32_t> h_sorted(total_funcs);
+            std::vector<uint32_t> h_claim(total_funcs);
+            std::vector<FuncJob> h_jobs(total_funcs);
+            if (total_funcs > 0u) {
+                GPU_CHECK(cudaMemcpy(h_sorted.data(), d_vals_out, sizeof(uint32_t) * total_funcs, cudaMemcpyDeviceToHost));
+                GPU_CHECK(cudaMemcpy(h_claim.data(), d_job_par_id, sizeof(uint32_t) * total_funcs, cudaMemcpyDeviceToHost));
+                GPU_CHECK(cudaMemcpy(h_jobs.data(), d_jobs, sizeof(FuncJob) * total_funcs, cudaMemcpyDeviceToHost));
+            }
+            uint32_t diag_slot = 0u;
+            for (uint32_t fslot = 0u; fslot < total_funcs; ++fslot) {
+                uint32_t jid = h_sorted[fslot];
+                if (jid >= total_funcs) {
+                    fprintf(stderr, "[PARSE-JOB] invalid sorted jid: slot=%u jid=%u funcs=%u\n", fslot, jid, total_funcs);
+                    GPU_CHECK(cudaErrorInvalidValue);
+                }
+                if (h_claim[jid] != UINT32_MAX) continue; // already handled by Lean/ICF/parallel planning
+                const FuncJob& fj = h_jobs[jid];
+                fprintf(stderr,
+                        "[PARSE-JOB] begin diag=%u slot=%u jid=%u tu=%u sym=%u type=%u body=[%u,%u] tok_len=%u flags=0x%x\n",
+                        diag_slot, fslot, jid, fj.tu_id, fj.sym_id, fj.type_id,
+                        fj.body_start, fj.body_end, fj.tok_len, fj.func_flags);
+                fflush(stderr);
+                if (use_kern_parse) {
+                    k_arch_d_parse_to_ir<true, true><<<1, 32>>>(
+                        ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
+                        d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
+                        sm_cnt, d_sm_heavy, d_heavy_armed, 1u,
+                        d_par_funcs, 0u, d_par_chunks, 0u,
+                        d_job_par_id, d_solo_ids, 0u, 0u, 0u, d_par_fallback, 0u, d_par_sched,
+                        d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid);
+                } else {
+                    k_arch_d_parse_to_ir<false, false><<<1, 32>>>(
+                        ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
+                        d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
+                        sm_cnt, d_sm_heavy, d_heavy_armed, 1u,
+                        d_par_funcs, 0u, d_par_chunks, 0u,
+                        d_job_par_id, d_solo_ids, 0u, 0u, 0u, d_par_fallback, 0u, d_par_sched,
+                        d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid);
+                }
+                GPU_CHECK(gpu_runtime::last_error());
+                GPU_CHECK(gpu_runtime::synchronize());
+                fprintf(stderr, "[PARSE-JOB] pass diag=%u jid=%u\n", diag_slot, jid);
+                fflush(stderr);
+                ++diag_slot;
+            }
+            fprintf(stderr, "[PARSE-JOB] serialized dispatch complete jobs=%u\n", diag_slot);
+            fflush(stderr);
+        }
+
         // 4. FUSED Phase 1: Solo-SM Top-16 + Skeletons + Dynamic Parallel Chunks + Bulk!
         // When GPUCC_DUAL_LEAN=1, launch Upgraded Lean bottom-up on a concurrent non-blocking CUDA stream!
         static cudaStream_t s_lean_stream = nullptr;
@@ -6019,7 +6083,7 @@ void gpu_run_backend_arch_d(
                 dual_lean_max_toks, 1u, d_bumps, d_lean_bail, d_lean_stats + 19u);
             CUDA_CHECK(cudaEventRecord(s_lean_done, s_lean_stream));
         }
-        launch_parse(main_blocks, parse_block_threads, 1u, d_par_fallback, 0u);
+        if (!debug_jobs) launch_parse(main_blocks, parse_block_threads, 1u, d_par_fallback, 0u);
         if (enable_dual_lean) {
             CUDA_CHECK(cudaStreamWaitEvent(0, s_lean_done, 0));
             uint32_t h_lean_bails = 0u;
