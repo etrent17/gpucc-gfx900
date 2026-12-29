@@ -1,5 +1,4 @@
-# Build a focused test from the actual repository kernel and token enum.
-# Extraction is temporary until shared headers are split for HIP.
+# Build the shared production brace kernel.
 BACKEND ?= hip
 HIPCC ?= /opt/rocm/bin/hipcc
 NVCC ?= nvcc
@@ -16,8 +15,6 @@ $(error Unsupported BACKEND=$(BACKEND))
 endif
 .PHONY: kernel-test
 kernel-test: build/brace-test-$(BACKEND)-$(GPU_ARCH)
-build/brace-test-$(BACKEND)-$(GPU_ARCH): tests/brace_kernel_test.cu tests/extract_brace_kernel.py src/common.cuh src/gpu_struct_index.cuh src/gpu_runtime.cuh tests/brace-kernel.mk
+build/brace-test-$(BACKEND)-$(GPU_ARCH): tests/brace_kernel_test.cu src/token_kind.cuh src/brace_kernel.cuh src/gpu_runtime.cuh tests/brace-kernel.mk
 	mkdir -p build
-	python3 tests/extract_brace_kernel.py > build/brace_kernel_generated.cuh.tmp
-	mv build/brace_kernel_generated.cuh.tmp build/brace_kernel_generated.cuh
-	$(CC_GPU) $(FLAGS) -Ibuild -O2 -std=c++17 $< -o $@
+	$(CC_GPU) $(FLAGS) -O2 -std=c++17 $< -o $@

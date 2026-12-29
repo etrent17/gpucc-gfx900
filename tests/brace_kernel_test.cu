@@ -1,5 +1,5 @@
 #include "../src/gpu_runtime.cuh"
-#include "brace_kernel_generated.cuh"
+#include "../src/brace_kernel.cuh"
 #include <vector>
 #include <cstdint>
 
