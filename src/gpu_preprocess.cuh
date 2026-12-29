@@ -1,6 +1,7 @@
 #pragma once
 #include "common.cuh"
 #include "gpu_scan.cuh"
+#include "gpu_group32.cuh"
 #include <vector>
 #include <algorithm>
 
@@ -8590,7 +8591,7 @@ __device__ __forceinline__ bool pp_verify_deps_warp(
             if (!found) ok = false;
         }
     }
-    return __all_sync(0xFFFFFFFFu, ok);
+    return gpu_group32::all(ok);
 }
 
 // Outlined cold Pass 1 recording helpers (keeps k_pp_skeleton_fast main directive loop <40KB for 32KB L0 I-cache!)
@@ -8783,7 +8784,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
 
     while (true) {
         if (lane == 0) s_tu = atomicAdd(d_next_tu, 1u);
-        __syncwarp();
+        gpu_group32::block_barrier();
         uint32_t tu = s_tu;
         if (tu >= num_tus) break;
 
@@ -8792,7 +8793,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
         bool use_sonce = (once_words > 0u && once_words <= 256u);
         if (!use_shash) {
             if (lane == 0) d_fb_tus[atomicAdd(d_num_fb, 1u)] = tu;
-            __syncwarp();
+            gpu_group32::block_barrier();
             continue;
         }
 
@@ -8809,7 +8810,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                 for (uint32_t i = lane; i < once_words; i += 32u) s_once[i] = g_st.pragma_once[i];
             }
         }
-        __syncwarp();
+        gpu_group32::block_barrier();
 
         PpTuState lst = g_st;
         lst.hash_head = s_hash_head;
@@ -8991,7 +8992,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
             s_ctrl[5] = 0u; // abort_fb
             s_ctrl[6] = 0u; // warp_def_mode
         }
-        __syncwarp();
+        gpu_group32::block_barrier();
 
         // Main warp-cooperative loop: uniform dispatch between Warp-Parallel p1hdr Replay, Warp-Parallel DIR_DEFINE Batch & Scalar VFS Directives!
         while (s_ctrl[0] > 0u && s_ctrl[5] == 0u) {
@@ -9019,7 +9020,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                         is_def = (d.kind == DIR_DEFINE && d.macro_def_id != UINT32_MAX &&
                                   ((first_batch && lane == 0u) || (d.gap_flags & GAP_WS_ONLY)));
                     }
-                    uint32_t non_def_m = __ballot_sync(0xFFFFFFFFu, !is_def);
+                    uint32_t non_def_m = gpu_group32::ballot(!is_def);
                     uint32_t run = non_def_m ? (uint32_t)(__ffs(non_def_m) - 1) : 32u;
                     if (run < 2u) break;
 
@@ -9044,10 +9045,10 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                         }
                     }
                     uint32_t bkey   = active ? b : (0x80000000u | lane);
-                    uint32_t same_b = __match_any_sync(0xFFFFFFFFu, bkey);
+                    uint32_t same_b = gpu_group32::match_any(bkey);
                     uint32_t lt_m   = (1u << lane) - 1u;
                     bool dup_b      = active && ((same_b & lt_m) != 0u);
-                    uint32_t bad_m  = __ballot_sync(0xFFFFFFFFu, (!active) || bad_def || dup_b);
+                    uint32_t bad_m  = gpu_group32::ballot((!active) || bad_def || dup_b);
                     uint32_t par_cnt = bad_m ? (uint32_t)(__ffs(bad_m) - 1) : 32u;
 
                     if (par_cnt == 0u || cur_nm + par_cnt > max_m) break;
@@ -9068,7 +9069,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                         t_def += clock64() - t0;
                         n_dirs_vis += par_cnt;
                     }
-                    __syncwarp();
+                    gpu_group32::block_barrier();
                     if (par_cnt < 32u) break;
                 }
                 if (lane == 0) {
@@ -9098,7 +9099,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                     s_ctrl[3] = cur_nm;
                     s_ctrl[6] = 0u;
                 }
-                __syncwarp();
+                gpu_group32::block_barrier();
                 continue;
             }
 
@@ -9121,7 +9122,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                     PpP1Act act = in_r ? acts[aidx + lane] : PpP1Act{0ULL, 0u, 0xF0000000u};
                     uint8_t ak  = in_r ? (uint8_t)(act.w2 >> 28) : 255u;
                     bool is_par = (ak == P1ACT_DEF || ak == P1ACT_CHUNK);
-                    uint32_t non_par_m = __ballot_sync(0xFFFFFFFFu, !is_par);
+                    uint32_t non_par_m = gpu_group32::ballot(!is_par);
                     uint32_t run = non_par_m ? (uint32_t)(__ffs(non_par_m) - 1) : 32u;
 
                     if (run >= 2u) {
@@ -9148,15 +9149,15 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                         }
                         // Intra-batch hash-bucket collision check via Ampere __match_any_sync!
                         uint32_t bkey   = is_def ? b : (0x80000000u | lane);
-                        uint32_t same_b = __match_any_sync(0xFFFFFFFFu, bkey);
+                        uint32_t same_b = gpu_group32::match_any(bkey);
                         uint32_t lt_m   = (1u << lane) - 1u;
                         bool dup_b      = is_def && ((same_b & lt_m) != 0u);
-                        uint32_t bad_m  = __ballot_sync(0xFFFFFFFFu, (lane >= run) || bad_def || dup_b);
+                        uint32_t bad_m  = gpu_group32::ballot((lane >= run) || bad_def || dup_b);
                         uint32_t par_cnt = bad_m ? (uint32_t)(__ffs(bad_m) - 1) : 32u;
 
                         if (par_cnt >= 1u) {
-                            uint32_t def_m = __ballot_sync(0xFFFFFFFFu, lane < par_cnt && ak == P1ACT_DEF);
-                            uint32_t chk_m = __ballot_sync(0xFFFFFFFFu, lane < par_cnt && ak == P1ACT_CHUNK);
+                            uint32_t def_m = gpu_group32::ballot(lane < par_cnt && ak == P1ACT_DEF);
+                            uint32_t chk_m = gpu_group32::ballot(lane < par_cnt && ak == P1ACT_CHUNK);
                             uint32_t tot_d = (uint32_t)__popc(def_m);
                             uint32_t tot_c = (uint32_t)__popc(chk_m);
                             if (cur_nm + tot_d <= max_m) {
@@ -9188,17 +9189,17 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                                 else cur_nc = chunk_lim;
                                 aidx += par_cnt;
                                 if (lane == 0 && d_p1_prof && tot_d > 0u) t_def += clock64() - t0;
-                                __syncwarp();
+                                gpu_group32::block_barrier();
                                 continue;
                             }
                         }
                     }
 
                     // Scalar fallback for 1 action at `aidx` (P1ACT_INC, P1ACT_UNDEF, P1ACT_PRAGMA_PACK, or colliding DEF)
-                    uint8_t ak0 = (uint8_t)(__shfl_sync(0xFFFFFFFFu, (uint32_t)ak, 0));
+                    uint8_t ak0 = (uint8_t)(gpu_group32::shuffle((uint32_t)ak, 0));
                     if (ak0 == P1ACT_INC) {
-                        int32_t target = (int32_t)(uint32_t)__shfl_sync(0xFFFFFFFFu, (uint32_t)act.w0, 0);
-                        uint32_t w2_0  = __shfl_sync(0xFFFFFFFFu, act.w2, 0);
+                        int32_t target = (int32_t)(uint32_t)gpu_group32::shuffle((uint32_t)act.w0, 0);
+                        uint32_t w2_0  = gpu_group32::shuffle(act.w2, 0);
                         bool pre_verified = ((w2_0 & (1u << 27)) != 0u);
                         uint32_t need_push = 0u;
                         uint32_t p1_ready  = 0u;
@@ -9231,15 +9232,15 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                                 }
                             }
                         }
-                        need_push = __shfl_sync(0xFFFFFFFFu, need_push, 0);
+                        need_push = gpu_group32::shuffle(need_push, 0);
                         aidx++;
                         if (need_push) {
                             bool dep_ok = (need_push == 2u);
                             if (!dep_ok) {
-                                p1_ready = __shfl_sync(0xFFFFFFFFu, p1_ready, 0);
+                                p1_ready = gpu_group32::shuffle(p1_ready, 0);
                                 if (p1_ready) {
-                                    dep_off = __shfl_sync(0xFFFFFFFFu, dep_off, 0);
-                                    dep_cnt = __shfl_sync(0xFFFFFFFFu, dep_cnt, 0);
+                                    dep_off = gpu_group32::shuffle(dep_off, 0);
+                                    dep_cnt = gpu_group32::shuffle(dep_cnt, 0);
                                     dep_ok = (dep_cnt == 0u) ? true : pp_verify_deps_warp(lane, lst, sh, p1h.deps, dep_off, dep_cnt);
                                 }
                             }
@@ -9252,7 +9253,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                                 s_ctrl[2] = lst.epoch;
                                 s_ctrl[3] = lst.num_macros;
                             }
-                            __syncwarp();
+                            gpu_group32::block_barrier();
                             pushed_child = true;
                             break;
                         } else {
@@ -9278,11 +9279,11 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                             }
                             cur_ep = lst.epoch; cur_nm = lst.num_macros; cur_nc = nchunks;
                         }
-                        cur_ep = __shfl_sync(0xFFFFFFFFu, cur_ep, 0);
-                        cur_nm = __shfl_sync(0xFFFFFFFFu, cur_nm, 0);
-                        cur_nc = __shfl_sync(0xFFFFFFFFu, cur_nc, 0);
+                        cur_ep = gpu_group32::shuffle(cur_ep, 0);
+                        cur_nm = gpu_group32::shuffle(cur_nm, 0);
+                        cur_nc = gpu_group32::shuffle(cur_nc, 0);
                         aidx++;
-                        __syncwarp();
+                        gpu_group32::block_barrier();
                     }
                 }
                 if (!pushed_child) {
@@ -9294,7 +9295,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                         s_ctrl[2] = lst.epoch;
                         s_ctrl[3] = lst.num_macros;
                     }
-                    __syncwarp();
+                    gpu_group32::block_barrier();
                 }
                 continue;
             }
@@ -9603,7 +9604,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                     s_ctrl[4] = (uint32_t)lst.err_code;
                 }
             }
-            __syncwarp();
+            gpu_group32::block_barrier();
         }
 
         if (s_ctrl[5] != 0u) {
@@ -9639,7 +9640,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                 }
             }
         }
-        __syncwarp();
+        gpu_group32::block_barrier();
 
         // 100% coalesced uint4 SMEM flush back to global d_states[tu] for Pass 2!
         {
@@ -9654,7 +9655,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                 for (uint32_t i = lane; i < once_words; i += 32u) g_st.pragma_once[i] = s_once[i];
             }
         }
-        __syncwarp();
+        gpu_group32::block_barrier();
     }
 }
 
@@ -9698,7 +9699,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton(
 
     while (true) {
         if (lane == 0) s_tu = atomicAdd(d_next_tu, 1u);
-        __syncwarp();
+        gpu_group32::block_barrier();
         uint32_t idx = s_tu;
         if (idx >= num_tus) break;
         uint32_t tu = d_tu_list ? d_tu_list[idx] : idx;
@@ -9722,7 +9723,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton(
         if (use_sonce) {
             for (uint32_t i = lane; i < once_words; i += 32u) s_once[i] = g_st.pragma_once[i];
         }
-        __syncwarp();
+        gpu_group32::block_barrier();
 
         if (lane == 0) {
             PpTuState lst = g_st;
@@ -9742,7 +9743,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton(
             d_states[tu].epoch      = lst.epoch;
             d_states[tu].err_code   = lst.err_code;
         }
-        __syncwarp();
+        gpu_group32::block_barrier();
 
         // 100% coalesced 16-byte uint4 flush back to global d_states[tu] for Pass 2!
         if (use_shash) {
@@ -9759,7 +9760,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton(
         if (use_sonce) {
             for (uint32_t i = lane; i < once_words; i += 32u) g_st.pragma_once[i] = s_once[i];
         }
-        __syncwarp();
+        gpu_group32::block_barrier();
     }
 }
 

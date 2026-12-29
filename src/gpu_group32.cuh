@@ -22,5 +22,14 @@ template<class T> __device__ inline T shuffle(T value,int src) {
     return __shfl_sync(0xffffffffu,value,src,32);
 #endif
 }
+template<class T> __device__ inline uint32_t match_any(T value) {
+    uint32_t mask=0;
+    #pragma unroll
+    for(int src=0;src<32;++src) {
+        T other=shuffle(value,src);
+        if(value==other) mask |= (uint32_t(1) << src);
+    }
+    return mask;
+}
 __device__ inline void block_barrier() { __syncthreads(); }
 }
