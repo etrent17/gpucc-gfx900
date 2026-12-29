@@ -8,11 +8,20 @@ gpucc already contains the compiler pipeline: a host-side virtual file system, G
 
 ## Current baseline
 
-The port has progressed through the Stage 1 and Stage 2 gates and into Stage 3 frontend bring-up. The portable runtime, rocPRIM scan boundary, logical 32-lane compatibility layer, Host VFS path, and production GPU preprocessor now compile for gfx900. The focused Stage 3.5e production preprocessor correctness suite has passed repeatedly on the WX 9100 target, including macros, conditionals, includes/guards, `#pragma once`, stringification/token pasting, lexical edge cases, and multiple translation units. Stage 3.6 lexer bring-up is next. See [gfx900-port-status.md](gfx900-port-status.md) for the validated status.
+Stages 1 through 4 of the staged plan below are complete. Stage 4 acceptance established that the default HIP build links the production frontend, Architecture D and CLI, and that the GPU pipeline emits x86-64 ELF objects that host-link and execute; see [gfx900-port-status.md](gfx900-port-status.md) for the validated record and [../README.md](../README.md) for the acceptance summary.
 
-The main compatibility risk is the MI25 software stack: gfx900 is not in AMD's current officially supported ROCm GPU list. Prove a HIP toolchain can compile and execute on the card before porting the compiler.
+Functional acceptance is not the same as a shippable release. Delivery from this baseline is tracked in [gfx900-mvr-plan.md](gfx900-mvr-plan.md), which defines the Minimum Viable Release scope, the fourteen release blockers identified by auditing the tree against release criteria, the pinned toolchain and libc header surface, the measured limits, and the fifteen release validation gates.
+
+Two constraints from the current baseline are worth recording here because they shape the release work:
+
+- The builtin include set is a seven-header freestanding subset, so any source using the hosted C library depends on the host's libc headers being parseable. The host distribution is therefore part of the reproducibility surface for a release.
+- Compilation failure is not currently reported to the caller, so a function that fails to compile can yield an object that is silently incomplete. The release plan treats fixing this as its hard gate.
+
+The main compatibility risk remains the MI25 software stack: gfx900 is not in AMD's current officially supported ROCm GPU list. Stage 1 proved a HIP toolchain can compile and execute on the card, but each release must re-establish that against a pinned, documented ROCm version rather than assuming it.
 
 ## Staged plan
+
+The stages below record the porting sequence that was actually executed. They are retained as the historical and technical structure of the port, not as the current delivery order: sequencing of remaining work belongs to the MVR plan.
 
 ### Stage 1 — Prove the gfx900 toolchain
 
@@ -20,11 +29,15 @@ Establish a repeatable Linux environment and run a small HIP smoke test on the M
 
 Detailed goals and acceptance criteria are below.
 
+**Result: passed.**
+
 ### Stage 2 — Add an AMD build/runtime path
 
 Add a HIP build path while preserving CUDA. Separate backend selection from GPU architecture selection (for example, `BACKEND=hip` and `GPU_ARCH=gfx900`). Replace CUDA runtime use with HIP equivalents and identify dependencies that need HIP/rocPRIM equivalents, starting with the CUB radix sort. Avoid broad mechanical conversion until the smoke test and dependency inventory are known.
 
 **Pass condition:** a small gpucc GPU kernel builds and executes on gfx900 through the new path.
+
+**Result: passed.**
 
 ### Stage 3 — Bring up frontend stages incrementally
 
@@ -39,11 +52,15 @@ Audit NVIDIA warp-size assumptions, shuffles, ballots, barriers, atomics, scans,
 
 **Pass condition:** focused tests for each stage pass on gfx900, with outputs checked against known-good fixtures or the existing CUDA path.
 
+**Result: passed on the reported hardware, at the Stage 3 exit boundary recorded in the status document.**
+
 ### Stage 4 — Bring up the main compiler backend
 
 Port Architecture D first because it is gpucc's default backend. Defer experimental backends A–C until D works. Retain the x86-64 encoder, ELF emitter, host VFS, and CPU-side support code where they compile and behave correctly under the HIP toolchain.
 
 **Pass condition:** compile and run a small C program on the MI25; compare behavior and generated object details against GCC.
+
+**Result: passed for the focused acceptance recorded in the status document. This is functional acceptance, not packaging, installation or failure-reporting validation.**
 
 ### Stage 5 — Validate broader correctness
 
@@ -51,13 +68,19 @@ Run the existing C99, kernel-feature, and inline-assembly tests. Then add small 
 
 **Pass condition:** all supported tests pass repeatedly, without unexplained output differences, hangs, or GPU memory errors.
 
+**Status: not started as a delivery milestone. Scoped as post-MVR work.**
+
 ### Stage 6 — Benchmark and document support
 
 Measure cold and warm compile time on the MI25 and compare with GCC on the same host. Record generated-program performance, VRAM use, and the exact OS, kernel, driver, and HIP/ROCm versions. State clearly which combinations were tested and which remain unsupported.
 
 **Pass condition:** the README and benchmark notes report reproducible results and limitations; they do not imply support beyond tested configurations.
 
+**Status: deferred. The MVR records one cold and one warm timing as a guardrail against unusable performance, without making benchmark claims.**
+
 ## Stage 1 — Detailed goals
+
+Retained because the environment record required here is the same record a release must capture.
 
 ### 1. Choose and record the test environment
 
@@ -122,6 +145,7 @@ If any item fails, stop before changing gpucc. Record the failure and resolve th
 
 - Keep CUDA builds and tests available as a reference.
 - Make porting changes in small, stage-specific commits.
-- Preserve the upstream license and notices.
+- Preserve the upstream license and notices. The MVR plan records that the upstream notice is currently not preserved in `LICENSE` and must be restored before any release.
 - Track compiler correctness separately from performance.
 - Do not claim gfx900 support until the relevant tests pass on actual MI25 hardware.
+- Do not claim a release until the gates in the MVR plan pass on actual hardware.
