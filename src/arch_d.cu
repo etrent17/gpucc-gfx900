@@ -4263,6 +4263,7 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
 #endif
     if (debug_sched) printf("[PARSE-SCHED] smid=%u primary=%u owner_bypass=%u\\n",
                             smid, (unsigned)is_sm_primary, debug_no_owner);
+    if (debug_sched) printf("[PARSE-SCHED] pre-total-top wid=%u next=%u\\n", wid, *d_next_job);
     const uint32_t total_top = n_par_funcs + n_solo_total;
     const uint32_t drain_lim = (n_solo_cap > 0u && solo_drain_lim < n_solo_total) ? solo_drain_lim : ((n_solo_cap > 0u) ? n_solo_total : 0u);
 
@@ -4295,12 +4296,14 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         }
     }
 
+    if (debug_sched) printf("[PARSE-SCHED] post-solo-gate wid=%u next=%u total_top=%u\\n", wid, *d_next_job, total_top);
     const uint32_t n_arm = (total_top == 0u) ? ((num_jobs < 24u) ? num_jobs : 24u) : 0u;
     if (!is_sm_primary && d_sm_heavy && d_heavy_armed && n_arm > 0u) {
         uint64_t w0 = clock64();
         while (*((volatile uint32_t*)d_heavy_armed) < n_arm && (clock64() - w0) < 65536ULL) {}
     }
 
+    if (debug_sched) printf("[PARSE-SCHED] post-arm-gate wid=%u next=%u n_arm=%u\\n", wid, *d_next_job, n_arm);
     const uint32_t rem_solo = (n_solo_total > drain_lim) ? (n_solo_total - drain_lim) : 0u;
     bool first_primary = is_sm_primary;
     while (true) {
@@ -4356,6 +4359,7 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
             }
         }
         // 4. Bulk functions!
+        if (debug_sched) printf("[PARSE-SCHED] pre-bulk-claim wid=%u next=%u\\n", wid, *d_next_job);
         uint32_t* bulk_lock = (debug_serialize_bulk && d_sm_heavy) ? (d_sm_heavy + 261u) : nullptr;
         if (bulk_lock) {
             while (atomicCAS(bulk_lock, 0u, 1u) != 0u) __nanosleep(256u);
