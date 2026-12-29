@@ -1,18 +1,12 @@
 #pragma once
-#include <cuda_runtime.h>
+#include "gpu_runtime.cuh"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define CUDA_CHECK(call) do { \
-    cudaError_t _err = (call); \
-    if (_err != cudaSuccess) { \
-        fprintf(stderr, "[CUDA ERROR] %s:%d: %s (%d)\n", __FILE__, __LINE__, cudaGetErrorString(_err), (int)_err); \
-        exit(1); \
-    } \
-} while (0)
+#define CUDA_CHECK(call) GPU_CHECK(call)
 
 struct GpuDevInfo {
     int    sm_count;
@@ -24,9 +18,9 @@ struct GpuDevInfo {
 inline const GpuDevInfo& gpu_dev_info() {
     static GpuDevInfo info = []() {
         int dev = 0;
-        cudaGetDevice(&dev);
-        cudaDeviceProp p{};
-        cudaGetDeviceProperties(&p, dev);
+        GPU_CHECK(gpu_runtime::current_device(&dev));
+        gpu_runtime::DeviceProperties p{};
+        GPU_CHECK(gpu_runtime::properties(&p, dev));
         return GpuDevInfo{
             p.multiProcessorCount > 0 ? p.multiProcessorCount : 40,
             p.major,
@@ -39,11 +33,15 @@ inline const GpuDevInfo& gpu_dev_info() {
 
 template <typename KernelT>
 inline void gpu_prefer_max_l1(KernelT kernel) {
+#ifdef GPUCC_USE_HIP
+    (void)kernel;
+#else
     if (gpu_dev_info().cc_major >= 7) {
         cudaFuncSetAttribute((const void*)kernel,
             cudaFuncAttributePreferredSharedMemoryCarveout,
             cudaSharedmemCarveoutMaxL1);
     }
+#endif
 }
 
 // ============================================================
