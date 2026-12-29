@@ -6062,6 +6062,12 @@ void gpu_run_backend_arch_d(
             int v = atoi(bw_env);
             if (v >= 0) debug_bulk_worker = (uint32_t)v;
         }
+        if (getenv("GPUCC_PARSE_DEBUG") != nullptr) {
+            fprintf(stderr, "[PARSE-DEBUG] bulk_worker_selector=%u env=%s\\n",
+                    debug_bulk_worker,
+                    getenv("GPUCC_PARSE_BULK_WORKER") ? getenv("GPUCC_PARSE_BULK_WORKER") : "<unset>");
+            fflush(stderr);
+        }
         auto launch_parse = [&](uint32_t grid_n, uint32_t bdim, uint32_t phase, const uint32_t* fb_ptr, uint32_t n_fb) {
             if (grid_n == 0) return;
             uint32_t p_lpw = (phase == 1u) ? parse_lpw : 1u;
