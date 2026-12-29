@@ -107,3 +107,7 @@ lexer-fixture-test:
 .PHONY: sort-test
 sort-test:
 	$(MAKE) -f tests/gpu-runtime.mk sort-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: block-test
+block-test:
+	$(MAKE) -f tests/gpu-runtime.mk block-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))

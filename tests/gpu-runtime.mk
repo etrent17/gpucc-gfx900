@@ -95,3 +95,9 @@ sort-test: build/sort-test-$(BACKEND)-$(GPU_ARCH)
 build/sort-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_sort_test.cu src/gpu_sort.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
+
+.PHONY: block-test
+block-test: build/block-test-$(BACKEND)-$(GPU_ARCH)
+build/block-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_block_test.cu src/gpu_block.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
