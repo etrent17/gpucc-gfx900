@@ -119,3 +119,9 @@ frontend-fixture-test: build/frontend-fixture-test-$(BACKEND)-$(GPU_ARCH)
 build/frontend-fixture-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_frontend_fixture_test.cu src/host_vfs.hpp src/gpu_preprocess.cuh src/gpu_lexer.cuh src/gpu_struct_index.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
+
+.PHONY: frontend-multitu-fixture-test
+frontend-multitu-fixture-test: build/frontend-multitu-fixture-test-$(BACKEND)-$(GPU_ARCH)
+build/frontend-multitu-fixture-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_frontend_multitu_fixture_test.cu src/host_vfs.hpp src/gpu_preprocess.cuh src/gpu_lexer.cuh src/gpu_struct_index.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@

@@ -123,3 +123,7 @@ indexer-fixture-test:
 .PHONY: frontend-fixture-test
 frontend-fixture-test:
 	$(MAKE) -f tests/gpu-runtime.mk frontend-fixture-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: frontend-multitu-fixture-test
+frontend-multitu-fixture-test:
+	$(MAKE) -f tests/gpu-runtime.mk frontend-multitu-fixture-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
