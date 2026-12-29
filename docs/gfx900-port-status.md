@@ -8,7 +8,7 @@ This document records what has actually been implemented and hardware-validated 
 
 The active target is **Radeon Pro WX 9100 (gfx900)** through HIP/ROCm. The physical test boards originated as AMD Instinct MI25 boards and have been flashed with a WX 9100 VBIOS. The operating system and HIP stack therefore expose the devices as WX 9100-class gfx900 hardware, and that is the configuration claimed by this port.
 
-The work has been performed incrementally on the `port/gfx900-stage2` and `port/gfx900-stage3` branches. A preserved Stage 2 recovery branch exists at `checkpoint/gfx900-stage2`.
+The work has been performed incrementally on the Stage 2, Stage 3 and Stage 4 port branches. A preserved Stage 2 recovery branch exists at `checkpoint/gfx900-stage2`.
 
 ## Stage 1 — gfx900 toolchain proof
 
@@ -214,52 +214,22 @@ Portable radix-sort and block-reduce/exclusive-scan boundaries were introduced a
 
 The acceptance record is based on user-reported physical-hardware execution; the GitHub integration itself cannot independently run the HIP tests on that host. No numerical performance claims follow from these correctness-first `-O0` fixtures. Kernel logs and detailed ROCm/toolchain version output were not supplied with this final report, so absence of GPU reset events cannot be independently certified.
 
-**Stage 3 exit boundary:** Focused integrated frontend correctness and repeated execution are demonstrated. Dedicated chunk/block-boundary stress, broad C-language conformance, complete CUDA hardware regression, Architecture D HIP backend, x86-64 object generation, and end-to-end C compilation remain unproven. The HIP full compiler build is not yet supported by the Makefile.
+**Stage 3 exit boundary:** Focused integrated frontend correctness and repeated execution are demonstrated. Dedicated chunk/block-boundary stress, broad C-language conformance, complete CUDA hardware regression, Architecture D HIP backend, x86-64 object generation, and end-to-end C compilation remain unproven. At the Stage 3 exit boundary, the HIP full compiler build was not yet supported by the Makefile.
 
-## Regression state
+## Stage 4 — production Architecture D acceptance (2026-12-29)
 
-After the first successful preprocessor execution, the existing gfx900 regression targets were reported passing:
+**Result: passed on the reported WX 9100-class gfx900 hardware.** The default HIP build links the production frontend, Architecture D and CLI. The GPU pipeline produces x86-64 ELF objects for host linking and CPU execution.
 
-- HIP smoke test;
-- basic runtime test;
-- extended runtime test;
-- portable scan/DFA test;
-- logical group32 test;
-- common-header test;
-- Host VFS test;
-- shared brace-kernel test.
+- Clean default build and CLI help passed.
+- Constant return, arithmetic, local initialization and same-TU calls returned 42 through the host harness after diagnostic synchronization was removed.
+- External helper relocation and host linking, plus production two-TU compilation and linking, passed.
+- Full-participation warp32 and masked divergence/reconvergence (64 launches) passed. The validated unsuffixed HIP implementation is enabled by default via GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE; shuffles require participating source lanes and do not implement arbitrary CUDA mask synchronization.
+- Stage 2/3 regression targets and selected Stage 4 primitives, IR, ELF, arithmetic, local and relocation targets passed, as reported by the hardware operator.
+- Unsupported Architecture A was rejected with exit 127.
+- The standalone call diagnostic is excluded from acceptance because it skips production deferred-function signature resolution; production calls passed.
 
-The production preprocessor compile target also succeeds with only the four occupancy warnings described above.
+Acceptance is focused, not full C99/GNU-C conformance, daemon validation, large-codebase support or performance certification. CUDA is not a supported production backend in this fork. Existing occupancy warnings and correctness-first -O0 production build remain; no AMD benchmark claims are made. Exact ROCm version and complete logs were not captured in this record.
 
-The CUDA Makefile command path has been dry-run and still emits the expected nvcc/gcc commands. A complete CUDA hardware build/execution regression has **not** yet been performed on this fork.
+## Next work
 
-## Current support boundary
-
-### Demonstrated
-
-- HIP runtime and original GPUCC device kernels on WX 9100-class gfx900.
-- Portable runtime, scans, logical group32, radix sort, and block primitives.
-- Host VFS and production preprocessor, lexer, and structural indexer.
-- Single-TU and two-TU integrated frontend fixtures with CPU verification.
-- Twenty consecutive integrated executions and twelve focused regression targets, reported passing on hardware.
-
-### Not yet demonstrated
-
-- Dedicated chunk/block-boundary stress and broad language conformance.
-- Complete CUDA hardware regression on this fork.
-- Architecture D/backend compilation on HIP.
-- AMD-path x86-64 object emission or end-to-end C compilation.
-- Large upstream codebase compatibility and meaningful benchmarks.
-
-## Immediate next work
-
-Stage 3 functional acceptance is complete. Begin Stage 4 with an Architecture D/backend dependency audit, identify CUDA/CUB/runtime boundaries, and define small independent HIP compile and execution gates. Preserve the CUDA implementation and do not claim full compiler support until end-to-end generated objects are verified.
-
-## Working rules
-
-- Preserve the CUDA path as the reference implementation.
-- Keep the Stage 2 checkpoint recoverable.
-- Prefer small, hardware-validated changes.
-- Avoid broad mechanical rewrites of large compiler headers.
-- Treat compile success, correctness and performance as separate gates.
-- Do not claim general gfx900 support until the relevant compiler stages pass on actual hardware.
+Broader conformance, real codebases, daemon validation and performance tuning. Preserve upstream attribution and use small hardware-validated changes.

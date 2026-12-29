@@ -50,10 +50,11 @@ void gpu_pp_refresh_pch_states(
         h_ptus[k].vfs_file_id = synth_pch_fids[k];
     }
     TuDesc* d_ptus = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_ptus, sizeof(TuDesc) * K));
-    CUDA_CHECK(cudaMemcpy(d_ptus, h_ptus.data(), sizeof(TuDesc) * K, cudaMemcpyHostToDevice));
+    GPU_CHECK(gpu_runtime::allocate(&d_ptus, sizeof(TuDesc) * K));
+    GPU_CHECK(gpu_runtime::copy(d_ptus, h_ptus.data(), sizeof(TuDesc) * K,
+                                gpu_runtime::host_to_device));
     run_gpu_pp_refresh_pch_states(vfs, d_ptus, K, out_ms);
-    cudaFree(d_ptus);
+    GPU_CHECK(gpu_runtime::release(d_ptus));
 }
 
 void gpu_frontend_invalidate_pp_cache() {
