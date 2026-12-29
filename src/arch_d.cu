@@ -5959,6 +5959,17 @@ void gpu_run_backend_arch_d(
             if (grid_n == 0) return;
             uint32_t p_lpw = (phase == 1u) ? parse_lpw : 1u;
             uint32_t cas_cl = (phase == 1u && enable_dual_lean) ? 1u : 0u;
+            const bool debug_parse = getenv("GPUCC_PARSE_DEBUG") != nullptr;
+            if (debug_parse) {
+                fprintf(stderr, "[PARSE-DEBUG] variant=%s grid=%u block=%u phase=%u funcs=%u chunks=%u par_funcs=%u scratch_bytes=%zu scratch_needed=%zu lpw=%u cas=%u solo=%u solo_cap=%u drain=%u fallback=%u ir_cap=%u dual_lean=%u\n",
+                        use_kern_parse ? "kernel" : "c99", grid_n, bdim, phase, total_funcs, n_par_chunks, n_par_funcs,
+                        P.scratches.cap, (size_t)grid_n * ((bdim + 31u) / 32u) * p_lpw * sizeof(FuncScratch),
+                        p_lpw, cas_cl, n_solo_total, n_solo_cap, drain_lim, n_fb, IR_ARENA_CAP, (unsigned)enable_dual_lean);
+                fflush(stderr);
+                CUDA_CHECK(cudaDeviceSynchronize());
+                fprintf(stderr, "[PARSE-DEBUG] pre-launch synchronization passed\n");
+                fflush(stderr);
+            }
             if (use_kern_parse) {
                 k_arch_d_parse_to_ir<true, true><<<grid_n, bdim>>>(
                     ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
@@ -5975,6 +5986,14 @@ void gpu_run_backend_arch_d(
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
                     d_job_par_id, d_solo_ids, n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr);
+            }
+            if (debug_parse) {
+                CUDA_CHECK(cudaGetLastError());
+                fprintf(stderr, "[PARSE-DEBUG] launch accepted; synchronizing\n");
+                fflush(stderr);
+                CUDA_CHECK(cudaDeviceSynchronize());
+                fprintf(stderr, "[PARSE-DEBUG] parser synchronization passed\n");
+                fflush(stderr);
             }
         };
 
