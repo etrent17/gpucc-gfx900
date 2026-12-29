@@ -19,16 +19,16 @@ build:
 build/gpucc-client: src/gpucc_client.c | build
 	$(CC) -O2 -Wall -Wextra $< -o $@
 
-build/frontend.o: src/frontend.cu src/common.cuh src/token_kind.cuh src/compiler_api.hpp src/gpu_preprocess.cuh src/gpu_lexer.cuh src/gpu_struct_index.cuh src/brace_kernel.cuh src/gpu_runtime.cuh | build
+build/frontend.o: src/frontend.cu src/common.cuh src/token_kind.cuh src/lex_dfa.cuh src/compiler_api.hpp src/gpu_preprocess.cuh src/gpu_lexer.cuh src/gpu_struct_index.cuh src/brace_kernel.cuh src/gpu_runtime.cuh | build
 	$(NVCC) -O3 --ptxas-options=-O3 -arch=$(GPU_ARCH) -std=c++17 -c $< -o $@
 
-build/arch_abc.o: src/arch_abc.cu src/common.cuh src/token_kind.cuh src/compiler_api.hpp src/gpu_x86_enc.cuh src/gpu_types.cuh src/gpu_decl_pass.cuh src/gpu_func_codegen.cuh src/gpu_elf.cuh | build
+build/arch_abc.o: src/arch_abc.cu src/common.cuh src/token_kind.cuh src/lex_dfa.cuh src/compiler_api.hpp src/gpu_x86_enc.cuh src/gpu_types.cuh src/gpu_decl_pass.cuh src/gpu_func_codegen.cuh src/gpu_elf.cuh | build
 	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
 
-build/arch_d.o: src/arch_d.cu src/common.cuh src/token_kind.cuh src/compiler_api.hpp src/gpu_x86_enc.cuh src/gpu_types.cuh src/gpu_decl_pass.cuh src/gpu_func_codegen.cuh src/gpu_ir.cuh src/gpu_parse_lean.cuh src/gpu_elf.cuh src/host_asm_emit.hpp src/host_mini_x86_asm.hpp src/host_elf_merge.hpp | build
+build/arch_d.o: src/arch_d.cu src/common.cuh src/token_kind.cuh src/lex_dfa.cuh src/compiler_api.hpp src/gpu_x86_enc.cuh src/gpu_types.cuh src/gpu_decl_pass.cuh src/gpu_func_codegen.cuh src/gpu_ir.cuh src/gpu_parse_lean.cuh src/gpu_elf.cuh src/host_asm_emit.hpp src/host_mini_x86_asm.hpp src/host_elf_merge.hpp | build
 	$(NVCC) -O3 -Xcompiler -O3,-mavx2 --ptxas-options=-O2 -arch=$(GPU_ARCH) -std=c++17 -c $< -o $@
 
-build/main.o: src/main.cu src/common.cuh src/token_kind.cuh src/compiler_api.hpp src/host_vfs.hpp | build
+build/main.o: src/main.cu src/common.cuh src/token_kind.cuh src/lex_dfa.cuh src/compiler_api.hpp src/host_vfs.hpp | build
 	$(NVCC) -O3 -Xcompiler -O3,-mavx2 --ptxas-options=-O1 -arch=$(GPU_ARCH) -std=c++17 -c $< -o $@
 
 build/gpucc: $(OBJS)
@@ -59,3 +59,7 @@ kernel-test:
 .PHONY: runtime-extended-test
 runtime-extended-test:
 	$(MAKE) -f tests/gpu-runtime.mk runtime-extended-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: scan-test
+scan-test:
+	$(MAKE) -f tests/gpu-runtime.mk scan-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))

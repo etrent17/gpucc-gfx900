@@ -23,3 +23,9 @@ runtime-extended-test: build/runtime-extended-test-$(BACKEND)-$(GPU_ARCH)
 build/runtime-extended-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_runtime_extended_test.cu src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@
+
+.PHONY: scan-test
+scan-test: build/scan-test-$(BACKEND)-$(GPU_ARCH)
+build/scan-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_scan_test.cu src/gpu_scan.cuh src/lex_dfa.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@
