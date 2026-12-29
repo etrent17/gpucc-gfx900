@@ -72,7 +72,7 @@ The validated Stage 2 checkpoint is commit `74d79e6f0aab7e85c91e80344281cefaf806
 
 ## Stage 3 — frontend bring-up
 
-**Result: in progress. Production preprocessor correctness gate (Stage 3.5e) has passed on WX 9100/gfx900; lexer bring-up is next.**
+**Result: in progress. Production preprocessor and lexer gates have passed on WX 9100/gfx900; structural-indexer bring-up is next.**
 
 ### Stage 3.1 — dependency audit
 
@@ -189,6 +189,20 @@ The complete focused Stage 3.5e suite was then run repeatedly for 10 iterations.
 
 Stage 3.5e is therefore complete. Performance/occupancy tuning remains intentionally deferred until broader frontend correctness is established.
 
+### Stage 3.6 — production lexer
+
+**Result: passed on WX 9100/gfx900.**
+
+The production lexer was routed through the shared runtime and scan abstractions. Its ordered DFA scan and token-count prefix sum now use `gpu_scan`; allocation, copies, memset, events/timing, and shared-memory preference use `gpu_runtime`. A dedicated gfx900 compile target passes.
+
+A focused execution fixture feeds known preprocessed C through the actual production lexer and CPU-verifies the complete token stream: token kinds, source offsets/lengths, integer literal values, flags, and the trailing `TK_EOF` emitted from the production NUL TU separator. The verified fixture passed on WX 9100/gfx900.
+
+### Stage 3.7 — structural indexer audit
+
+The production structural indexer is approximately 402 lines. The audit identified existing CUB block reductions/scans inside kernels, two device-level exclusive scans, radix sorting of TU EOF indices, radix sorting of structural key/value pairs, and direct CUDA allocation/event/memory operations. No separate lexer-style warp shuffle/ballot/PTX dependency was identified in this file.
+
+The next portability work should introduce/test rocPRIM-compatible block primitive and radix-sort boundaries before integrating them into the production indexer. The previously validated shared brace-linking kernel remains the final link stage reference.
+
 ## Regression state
 
 After the first successful preprocessor execution, the existing gfx900 regression targets were reported passing:
@@ -222,7 +236,6 @@ The CUDA Makefile command path has been dry-run and still emits the expected nvc
 ### Not yet demonstrated
 
 - Full language-level preprocessor conformance beyond the focused Stage 3.5e fixture suite.
-- Full lexer on HIP.
 - Full structural-indexing pipeline on HIP.
 - Architecture D on HIP.
 - x86-64 object emission through the AMD path.
@@ -232,7 +245,7 @@ The CUDA Makefile command path has been dry-run and still emits the expected nvc
 
 ## Immediate next work
 
-Stage 3.5e is complete. Begin Stage 3.6 by porting and validating the production lexer. The initial audit shows direct CUDA memory/event operations and two CUB scan paths (ordered DFA composition and token-count exclusive sum), while no lexer-specific warp shuffle/ballot/PTX dependency has been identified. Reuse the existing portable runtime and `gpu_scan` boundaries, then verify a complete production token stream against CPU expectations before moving to structural indexing.
+Stage 3.6 is complete. Begin Stage 3.7 with focused portability boundaries for the structural indexer's CUB block primitives and radix sorting. Test ordering, stability where relevant, temporary-storage behavior, and CPU reference results independently before production integration. Then port the remaining indexer runtime/scan operations and validate matching/depth metadata from real lexer output.
 
 Performance optimization, including AMD-specific occupancy tuning and faster logical subgroup operations, should follow correctness rather than precede it.
 
