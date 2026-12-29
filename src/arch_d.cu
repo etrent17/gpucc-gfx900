@@ -6039,6 +6039,10 @@ void gpu_run_backend_arch_d(
             return (workers + parse_warps_per_block - 1u) / parse_warps_per_block;
         };
         uint32_t main_blocks = parse_blocks_for(main_workers);
+        if (const char* gb_env = getenv("GPUCC_PARSE_GRID_BLOCKS")) {
+            int v = atoi(gb_env);
+            if (v >= 1 && v <= (int)main_blocks) main_blocks = (uint32_t)v;
+        }
         const bool single_worker = getenv("GPUCC_PARSE_SINGLE_WORKER") != nullptr;
         if (single_worker) main_blocks = 1u;
         uint32_t need_sc = main_blocks * parse_warps_per_block * parse_lpw;
