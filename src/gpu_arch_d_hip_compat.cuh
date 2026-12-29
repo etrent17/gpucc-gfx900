@@ -47,7 +47,11 @@ __device__ __forceinline__ unsigned long long gpucc_arch_d_full_mask(unsigned) {
     return ~0ull;
 }
 __device__ __forceinline__ uint32_t gpucc_arch_d_ballot(unsigned mask, int pred) {
+    #ifdef GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE
+    const unsigned long long bits = __ballot(pred);
+#else
     const unsigned long long bits = __ballot_sync(gpucc_arch_d_full_mask(mask), pred);
+#endif
     return static_cast<uint32_t>(bits >> (gpucc_arch_d_lane64() & 32u)) & mask;
 }
 __device__ __forceinline__ int gpucc_arch_d_any(unsigned mask, int pred) {
@@ -58,19 +62,35 @@ __device__ __forceinline__ int gpucc_arch_d_all(unsigned mask, int pred) {
 }
 template<class T>
 __device__ __forceinline__ T gpucc_arch_d_shfl(unsigned mask, T value, int src, int width = 32) {
+    #ifdef GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE
+    return __shfl(value, src, width);
+#else
     return __shfl_sync(gpucc_arch_d_full_mask(mask), value, src, width);
+#endif
 }
 template<class T>
 __device__ __forceinline__ T gpucc_arch_d_shfl_up(unsigned mask, T value, unsigned delta, int width = 32) {
+    #ifdef GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE
+    return __shfl_up(value, delta, width);
+#else
     return __shfl_up_sync(gpucc_arch_d_full_mask(mask), value, delta, width);
+#endif
 }
 template<class T>
 __device__ __forceinline__ T gpucc_arch_d_shfl_down(unsigned mask, T value, unsigned delta, int width = 32) {
+    #ifdef GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE
+    return __shfl_down(value, delta, width);
+#else
     return __shfl_down_sync(gpucc_arch_d_full_mask(mask), value, delta, width);
+#endif
 }
 template<class T>
 __device__ __forceinline__ T gpucc_arch_d_shfl_xor(unsigned mask, T value, int lane_mask, int width = 32) {
+    #ifdef GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE
+    return __shfl_xor(value, lane_mask, width);
+#else
     return __shfl_xor_sync(gpucc_arch_d_full_mask(mask), value, lane_mask, width);
+#endif
 }
 // Define adapters only after HIP/rocPRIM declarations have been included.
 #define __ballot_sync(mask, pred) gpucc_arch_d_ballot(mask, pred)
