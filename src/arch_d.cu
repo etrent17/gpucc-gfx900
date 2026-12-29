@@ -4371,6 +4371,28 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     }
 }
 
+// Diagnostic-only function-name resolver. Uses the same tagged string-offset rules as device codegen.
+__global__ void k_arch_d_debug_func_name(
+    TokenStreamSoA ts,
+    TuEnv* __restrict__ d_envs,
+    FuncJob* __restrict__ d_jobs,
+    uint32_t jid,
+    char* __restrict__ out,
+    uint32_t out_cap)
+{
+    if (blockIdx.x != 0u || threadIdx.x != 0u || out_cap == 0u) return;
+    out[0] = '\0';
+    const FuncJob& fj = d_jobs[jid];
+    TuEnv& env = d_envs[fj.tu_id];
+    if (fj.sym_id >= env.num_syms) return;
+    const SymRec& sym = env.syms[fj.sym_id];
+    const char* name = tu_str_ptr(env, ts.d_src, sym.name_off);
+    uint32_t n = sym.name_len;
+    if (n >= out_cap) n = out_cap - 1u;
+    for (uint32_t i = 0; i < n; ++i) out[i] = name[i];
+    out[n] = '\0';
+}
+
 // Kernel D1b: 32-Lane Warp-Parallel Global Post-IR Dead `static inline` Pruning across ALL 82 SMs!
 // Crushes SQLite (2 TUs, 3017 funcs) from 22.84ms -> <0.5ms and FFmpeg from 13.08ms -> ~1.5ms!
 __global__ void k_post_ir_seed(
@@ -6026,6 +6048,9 @@ void gpu_run_backend_arch_d(
                 GPU_CHECK(cudaMemcpy(h_claim.data(), d_job_par_id, sizeof(uint32_t) * total_funcs, cudaMemcpyDeviceToHost));
                 GPU_CHECK(cudaMemcpy(h_jobs.data(), d_jobs, sizeof(FuncJob) * total_funcs, cudaMemcpyDeviceToHost));
             }
+            char* d_debug_name = nullptr;
+            char h_debug_name[128];
+            GPU_CHECK(cudaMalloc((void**)&d_debug_name, sizeof(h_debug_name)));
             uint32_t diag_slot = 0u;
             for (uint32_t fslot = 0u; fslot < total_funcs; ++fslot) {
                 uint32_t jid = h_sorted[fslot];
@@ -6035,9 +6060,16 @@ void gpu_run_backend_arch_d(
                 }
                 if (h_claim[jid] != UINT32_MAX) continue; // already handled by Lean/ICF/parallel planning
                 const FuncJob& fj = h_jobs[jid];
+                GPU_CHECK(cudaMemset(d_debug_name, 0, sizeof(h_debug_name)));
+                k_arch_d_debug_func_name<<<1, 1>>>(ts, d_envs, d_jobs, jid, d_debug_name, sizeof(h_debug_name));
+                GPU_CHECK(gpu_runtime::last_error());
+                GPU_CHECK(gpu_runtime::synchronize());
+                GPU_CHECK(cudaMemcpy(h_debug_name, d_debug_name, sizeof(h_debug_name), cudaMemcpyDeviceToHost));
+                h_debug_name[sizeof(h_debug_name) - 1u] = '\0';
                 fprintf(stderr,
-                        "[PARSE-JOB] begin diag=%u slot=%u jid=%u tu=%u sym=%u type=%u body=[%u,%u] tok_len=%u flags=0x%x\n",
-                        diag_slot, fslot, jid, fj.tu_id, fj.sym_id, fj.type_id,
+                        "[PARSE-JOB] begin diag=%u slot=%u jid=%u tu=%u sym=%u name=%s type=%u body=[%u,%u] tok_len=%u flags=0x%x\n",
+                        diag_slot, fslot, jid, fj.tu_id, fj.sym_id,
+                        h_debug_name[0] ? h_debug_name : "<unresolved>", fj.type_id,
                         fj.body_start, fj.body_end, fj.tok_len, fj.func_flags);
                 fflush(stderr);
                 if (use_kern_parse) {
@@ -6065,6 +6097,7 @@ void gpu_run_backend_arch_d(
             }
             fprintf(stderr, "[PARSE-JOB] serialized dispatch complete jobs=%u\n", diag_slot);
             fflush(stderr);
+            GPU_CHECK(cudaFree(d_debug_name));
         }
 
         // 4. FUSED Phase 1: Solo-SM Top-16 + Skeletons + Dynamic Parallel Chunks + Bulk!
