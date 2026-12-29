@@ -5931,8 +5931,14 @@ void gpu_run_backend_arch_d(
         uint32_t total_w = total_funcs + n_par_chunks;
         uint32_t main_workers = (total_w < max_parse_w) ? total_w : max_parse_w;
         if (main_workers < 2u) main_workers = 2u;
-        uint32_t main_blocks = (main_workers + 1u) >> 1;
-        uint32_t need_sc = main_blocks * 2u * parse_lpw;
+        const bool single_warp = getenv("GPUCC_PARSE_SINGLE_WARP") != nullptr;
+        const uint32_t parse_warps_per_block = single_warp ? 1u : 2u;
+        const uint32_t parse_block_threads = 32u * parse_warps_per_block;
+        auto parse_blocks_for = [&](uint32_t workers) {
+            return (workers + parse_warps_per_block - 1u) / parse_warps_per_block;
+        };
+        uint32_t main_blocks = parse_blocks_for(main_workers);
+        uint32_t need_sc = main_blocks * parse_warps_per_block * parse_lpw;
         if (need_sc > scratch_cnt * parse_lpw) {
             d_scratches = P.scratches.ensure<FuncScratch>(need_sc);
         }
@@ -5950,7 +5956,7 @@ void gpu_run_backend_arch_d(
         uint32_t skel_need = (n_par_funcs > 0u) ? ((n_par_funcs < (max_solo_sms >> 2)) ? n_par_funcs : (max_solo_sms >> 2)) : 0u;
         if (skel_need == 0u && n_par_funcs > 0u) skel_need = 1u;
         uint32_t want_solo = (drain_lim > skel_need) ? drain_lim : skel_need;
-        uint32_t n_solo_cap = (main_blocks >= sm_cnt * 2u && max_solo_sms > 0u)
+        uint32_t n_solo_cap = (!single_warp && main_blocks >= sm_cnt * 2u && max_solo_sms > 0u)
                               ? ((want_solo < max_solo_sms) ? want_solo : max_solo_sms)
                               : 0u;
         if (n_solo_cap == 0u) drain_lim = 0u;
@@ -6013,16 +6019,16 @@ void gpu_run_backend_arch_d(
                 dual_lean_max_toks, 1u, d_bumps, d_lean_bail, d_lean_stats + 19u);
             CUDA_CHECK(cudaEventRecord(s_lean_done, s_lean_stream));
         }
-        launch_parse(main_blocks, 64u, 1u, d_par_fallback, 0u);
+        launch_parse(main_blocks, parse_block_threads, 1u, d_par_fallback, 0u);
         if (enable_dual_lean) {
             CUDA_CHECK(cudaStreamWaitEvent(0, s_lean_done, 0));
             uint32_t h_lean_bails = 0u;
             CUDA_CHECK(cudaMemcpy(&h_lean_bails, d_lean_stats + 19u, sizeof(uint32_t), cudaMemcpyDeviceToHost));
             if (h_lean_bails > 0u) {
                 CUDA_CHECK(cudaMemsetAsync(d_par_sched + 18u, 0, sizeof(uint32_t)));
-                uint32_t fb_blks = ((h_lean_bails + 1u) >> 1 < main_blocks) ? ((h_lean_bails + 1u) >> 1) : main_blocks;
+                uint32_t fb_blks = std::min(parse_blocks_for(h_lean_bails), main_blocks);
                 if (fb_blks < 1u) fb_blks = 1u;
-                launch_parse(fb_blks, 64u, 2u, d_lean_bail, h_lean_bails);
+                launch_parse(fb_blks, parse_block_threads, 2u, d_lean_bail, h_lean_bails);
             }
         }
         if (tr) CUDA_CHECK(cudaEventRecord(pe_main));
@@ -6036,9 +6042,9 @@ void gpu_run_backend_arch_d(
             uint32_t n_fb = (h_par_ctrl[6] < PAR_MAX_FUNCS) ? h_par_ctrl[6] : PAR_MAX_FUNCS;
             if (n_fb > 0) {
                 CUDA_CHECK(cudaMemsetAsync(d_par_sched + 18u, 0, sizeof(uint32_t)));
-                uint32_t fb_blks = ((n_fb + 1u) >> 1 < main_blocks) ? ((n_fb + 1u) >> 1) : main_blocks;
+                uint32_t fb_blks = std::min(parse_blocks_for(n_fb), main_blocks);
                 if (fb_blks < 1u) fb_blks = 1u;
-                launch_parse(fb_blks, 64u, 2u, d_par_fallback, n_fb);
+                launch_parse(fb_blks, parse_block_threads, 2u, d_par_fallback, n_fb);
             }
         }
 
@@ -6053,9 +6059,9 @@ void gpu_run_backend_arch_d(
             uint32_t n_icf_fb = h_icf_stats[2];
             if (n_icf_fb > 0u) {
                 CUDA_CHECK(cudaMemsetAsync(d_par_sched + 18u, 0, sizeof(uint32_t)));
-                uint32_t fb_blks = ((n_icf_fb + 1u) >> 1 < main_blocks) ? ((n_icf_fb + 1u) >> 1) : main_blocks;
+                uint32_t fb_blks = std::min(parse_blocks_for(n_icf_fb), main_blocks);
                 if (fb_blks < 1u) fb_blks = 1u;
-                launch_parse(fb_blks, 64u, 2u, d_icf_fb, n_icf_fb);
+                launch_parse(fb_blks, parse_block_threads, 2u, d_icf_fb, n_icf_fb);
             }
         }
         // 5c. 256-Thread-Per-Array Parallel Deferred Local Static Array Initializer (xbmdec/xpmdec/etc.)!
