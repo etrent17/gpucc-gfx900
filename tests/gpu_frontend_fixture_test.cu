@@ -63,7 +63,7 @@ int main() {
             GPU_CHECK(rt::copy(flags.data(), ts.d_flags, n*sizeof(uint16_t), rt::device_to_host));
             const std::vector<std::pair<TokKind, std::string>> expected_tokens = {
                 {TK_INT_KW,"int"}, {TK_IDENT,"answer"}, {TK_LPAREN,"("},
-                {TK_VOID_KW,"void"}, {TK_RPAREN,")"}, {TK_LBRACE,"{"},
+                {TK_VOID,"void"}, {TK_RPAREN,")"}, {TK_LBRACE,"{"},
                 {TK_INT_KW,"int"}, {TK_IDENT,"x"}, {TK_ASSIGN,"="},
                 {TK_INT,"42"}, {TK_SEMI,";"}, {TK_LBRACE,"{"},
                 {TK_IDENT,"x"}, {TK_ASSIGN,"="}, {TK_IDENT,"x"},
