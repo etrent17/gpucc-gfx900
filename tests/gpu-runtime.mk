@@ -107,3 +107,9 @@ indexer-compile-test: build/indexer-compile-test-$(BACKEND)-$(GPU_ARCH)
 build/indexer-compile-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_indexer_compile_test.cu src/gpu_struct_index.cuh src/gpu_block.cuh src/gpu_sort.cuh src/gpu_scan.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
+
+.PHONY: indexer-fixture-test
+indexer-fixture-test: build/indexer-fixture-test-$(BACKEND)-$(GPU_ARCH)
+build/indexer-fixture-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_indexer_fixture_test.cu src/gpu_struct_index.cuh src/gpu_lexer.cuh src/gpu_block.cuh src/gpu_sort.cuh src/gpu_scan.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@

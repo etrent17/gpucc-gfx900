@@ -115,3 +115,7 @@ block-test:
 .PHONY: indexer-compile-test
 indexer-compile-test:
 	$(MAKE) -f tests/gpu-runtime.mk indexer-compile-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: indexer-fixture-test
+indexer-fixture-test:
+	$(MAKE) -f tests/gpu-runtime.mk indexer-fixture-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
