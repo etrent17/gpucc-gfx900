@@ -91,3 +91,7 @@ preprocessor-include-fixture-test:
 .PHONY: preprocessor-lexical-fixture-test
 preprocessor-lexical-fixture-test:
 	$(MAKE) -f tests/gpu-runtime.mk preprocessor-lexical-fixture-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: preprocessor-multitu-fixture-test
+preprocessor-multitu-fixture-test:
+	$(MAKE) -f tests/gpu-runtime.mk preprocessor-multitu-fixture-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
