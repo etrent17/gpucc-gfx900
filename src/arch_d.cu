@@ -5043,7 +5043,9 @@ void gpu_build_multi_pch(
     ArchDPool& P = g_arch_d_pool;
     static bool s_pch_decl_attr_set = false;
     if (!s_pch_decl_attr_set) {
+#ifndef GPUCC_USE_HIP
         cudaFuncSetAttribute((const void*)k_arch_d_decl_pass, cudaFuncAttributePreferredSharedMemoryCarveout, 50);
+#endif
         gpu_prefer_max_l1(k_arch_d_decl_deferred_structs);
         s_pch_decl_attr_set = true;
     }
@@ -5105,7 +5107,7 @@ void gpu_build_multi_pch(
         fprintf(stderr, "[TRACE-PCH-SPLIT] alloc=%.2fms | 3A=%.2fms | 3B-Struct=%.2fms(n=%u) | 3B-Func=%.2fms(n=%u)\n",
                 alloc_ms, m3a, m3s, h_cnts[1], m3f, h_cnts[0]);
         fflush(stderr);
-        cudaEventDestroy(pe0); cudaEventDestroy(pe1); cudaEventDestroy(pe2); cudaEventDestroy(pe3);
+        CUDA_CHECK(cudaEventDestroy(pe0)); CUDA_CHECK(cudaEventDestroy(pe1)); CUDA_CHECK(cudaEventDestroy(pe2)); CUDA_CHECK(cudaEventDestroy(pe3));
     }
     k_tag_pch_env_offsets<<<K, 256>>>(
         (TuEnv*)out_pch.d_pch_envs, (FuncJob*)out_pch.d_pch_raw_jobs, out_pch.d_pch_fcnt, K, P_JOBS);
@@ -5118,7 +5120,7 @@ void gpu_build_multi_pch(
     }
     // Defer copying 40-50MB pch_ts.d_src to host until rare Full-GAS fallback actually needs it (0ms on 100% of builds!)
     out_pch.h_pch_src.clear();
-    cudaFree(d_ptus);
+    CUDA_CHECK(cudaFree(d_ptus));
 
     out_pch.num_pchs     = K;
     out_pch.pch_max_jobs = P_JOBS;
@@ -5133,12 +5135,12 @@ void gpu_build_multi_pch(
 }
 
 void gpu_release_multi_pch(GpuPchContext& p) {
-    if (p.pch_ts.d_src) cudaFree(p.pch_ts.d_src);
+    if (p.pch_ts.d_src) CUDA_CHECK(cudaFree(p.pch_ts.d_src));
     if (p.pch_ts.d_kind) {
-        cudaFree(p.pch_ts.d_kind); cudaFree(p.pch_ts.d_off); cudaFree(p.pch_ts.d_len); cudaFree(p.pch_ts.d_val);
-        cudaFree(p.pch_ts.d_flags); cudaFree(p.pch_ts.d_match); cudaFree(p.pch_ts.d_depth); cudaFree(p.pch_ts.d_line);
+        CUDA_CHECK(cudaFree(p.pch_ts.d_kind)); CUDA_CHECK(cudaFree(p.pch_ts.d_off)); CUDA_CHECK(cudaFree(p.pch_ts.d_len)); CUDA_CHECK(cudaFree(p.pch_ts.d_val));
+        CUDA_CHECK(cudaFree(p.pch_ts.d_flags)); CUDA_CHECK(cudaFree(p.pch_ts.d_match)); CUDA_CHECK(cudaFree(p.pch_ts.d_depth)); CUDA_CHECK(cudaFree(p.pch_ts.d_line));
     }
-    if (p.d_slab_types) cudaFree(p.d_slab_types);
+    if (p.d_slab_types) CUDA_CHECK(cudaFree(p.d_slab_types));
     p.d_pch_envs = nullptr; p.d_pch_raw_jobs = nullptr; p.d_pch_fcnt = nullptr;
     p.d_slab_types = nullptr; p.d_slab_fields = nullptr; p.d_slab_params = nullptr; p.d_slab_syms = nullptr;
     p.d_slab_shash = nullptr; p.d_slab_thash = nullptr; p.d_slab_rodata = nullptr; p.d_slab_data = nullptr;
