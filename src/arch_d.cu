@@ -6159,6 +6159,39 @@ void gpu_run_backend_arch_d(
             }
         };
 
+        if (const char* one_env = getenv("GPUCC_PARSE_DIRECT_JID")) {
+            int one = atoi(one_env);
+            if (one >= 0 && one < (int)total_funcs) {
+                uint32_t jid = (uint32_t)one;
+                fprintf(stderr, "[PARSE-DIRECT] launch jid=%u\\n", jid);
+                fflush(stderr);
+                if (use_kern_parse) {
+                    k_arch_d_parse_to_ir<true, true><<<1, 32>>>(
+                        ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
+                        d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
+                        sm_cnt, d_sm_heavy, d_heavy_armed, 1u,
+                        d_par_funcs, 0u, d_par_chunks, 0u,
+                        d_job_par_id, d_solo_ids, 0u, 0u, 0u, nullptr, 0u, d_par_sched,
+                        d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid,
+                        0u, 1u, 0u, 0u, UINT32_MAX, UINT32_MAX, UINT32_MAX);
+                } else {
+                    k_arch_d_parse_to_ir<false, false><<<1, 32>>>(
+                        ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
+                        d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
+                        sm_cnt, d_sm_heavy, d_heavy_armed, 1u,
+                        d_par_funcs, 0u, d_par_chunks, 0u,
+                        d_job_par_id, d_solo_ids, 0u, 0u, 0u, nullptr, 0u, d_par_sched,
+                        d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid,
+                        0u, 1u, 0u, 0u, UINT32_MAX, UINT32_MAX, UINT32_MAX);
+                }
+                GPU_CHECK(gpu_runtime::last_error());
+                GPU_CHECK(gpu_runtime::synchronize());
+                fprintf(stderr, "[PARSE-DIRECT] done jid=%u err=%d\\n", jid, d_jobs[jid].error_code);
+                fflush(stderr);
+                return;
+            }
+        }
+
         const bool debug_jobs = getenv("GPUCC_PARSE_JOB_DEBUG") != nullptr;
         if (debug_jobs) {
             if (n_par_funcs != 0u || n_par_chunks != 0u || enable_dual_lean) {
