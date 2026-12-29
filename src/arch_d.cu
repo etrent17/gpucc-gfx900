@@ -6097,10 +6097,13 @@ void gpu_run_backend_arch_d(
             }
         }
         int occ_blks = 0;
-        if (((compile_flags & CF_KERNEL_MODEL) == 0 && h_par_ctrl[5] == 0)) {
-            cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ_blks, k_arch_d_parse_to_ir<false, false>, 64, 0);
-        } else {
-            cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ_blks, k_arch_d_parse_to_ir<true, true>, 64, 0);
+        const auto occ_status = ((compile_flags & CF_KERNEL_MODEL) == 0 && h_par_ctrl[5] == 0)
+            ? cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ_blks, k_arch_d_parse_to_ir<false, false>, 64, 0)
+            : cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ_blks, k_arch_d_parse_to_ir<true, true>, 64, 0);
+        if (occ_status != gpu_runtime::success) {
+            fprintf(stderr, "[TRACE] ParseIR occupancy query failed: %s\n",
+                    gpu_runtime::error_string(occ_status));
+            occ_blks = -1;
         }
         fprintf(stderr, "[TRACE] ParseIR done (%.2fms [plan=%.2f skel=%.2f main=%.2f st=%.2f pr=%.2f] par=%u(sw=%u,if=%u,seq=%u) ch=%u fb=%u c99=%u occ=%d slow_fn=%uKclk@tu=%u:%s(%u toks -> %u ir))\n",
                 fms, mp, ms, mm, mst, mpr, h_par_ctrl[0], h_par_ctrl[2], h_par_ctrl[3], h_par_ctrl[4],
