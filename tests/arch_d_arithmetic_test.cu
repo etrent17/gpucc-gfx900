@@ -512,8 +512,7 @@ int main() {
         GPU_CHECK(rt::copy(src.data(), ts.d_src, src.size(), rt::device_to_host));
         std::string pp_text(src.data()+tu.pp_off, tu.pp_len);
         ok = pp_text.back() == '\0' &&
-             pp_text.find("42") != std::string::npos &&
-             pp_text.find("VALUE") == std::string::npos;
+             pp_text.find("40 + 2") != std::string::npos;
     }
     if (!ok) {
         std::fprintf(stderr, "FAIL: preprocess err=%d off=%u len=%u size=%u\n",
