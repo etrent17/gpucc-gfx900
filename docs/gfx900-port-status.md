@@ -72,7 +72,7 @@ The validated Stage 2 checkpoint is commit `74d79e6f0aab7e85c91e80344281cefaf806
 
 ## Stage 3 — frontend bring-up
 
-**Result: in progress. Preprocessor bring-up has reached first successful real execution.**
+**Result: in progress. Production preprocessor correctness gate (Stage 3.5e) has passed on WX 9100/gfx900; lexer bring-up is next.**
 
 ### Stage 3.1 — dependency audit
 
@@ -179,6 +179,16 @@ The fixture exercises an object-like macro, a function-like macro and conditiona
 
 A reported successful run took approximately **132 ms**. This is recorded only as a bring-up observation. The test target is built with `-O0`, includes initialization work, and the compatibility code has not been optimized.
 
+### Stage 3.5e — broader preprocessor correctness
+
+**Result: passed on WX 9100/gfx900.**
+
+Focused production-path fixtures now cover object-like and function-like macros, nested expansion, conditional directives, `defined()`, `#undef`, macro redefinition, local includes, include guards, `#pragma once`, cross-file macro expansion, stringification, token pasting, directive-looking comments and strings, escaped characters, and multiple translation units.
+
+The complete focused Stage 3.5e suite was then run repeatedly for 10 iterations. All iterations passed with no reported HIP errors, hangs, corruption, or device resets. One initial token-pasting test failure was traced to a whitespace-sensitive host assertion; the GPU output contained the correctly pasted identifier and the assertion was corrected without changing production preprocessor code.
+
+Stage 3.5e is therefore complete. Performance/occupancy tuning remains intentionally deferred until broader frontend correctness is established.
+
 ## Regression state
 
 After the first successful preprocessor execution, the existing gfx900 regression targets were reported passing:
@@ -211,10 +221,7 @@ The CUDA Makefile command path has been dry-run and still emits the expected nvc
 
 ### Not yet demonstrated
 
-- Broad preprocessor conformance.
-- Local/system include correctness through a fixture suite.
-- Include guards and complex nested macro behavior.
-- Stringification and token pasting.
+- Full language-level preprocessor conformance beyond the focused Stage 3.5e fixture suite.
 - Full lexer on HIP.
 - Full structural-indexing pipeline on HIP.
 - Architecture D on HIP.
@@ -225,7 +232,7 @@ The CUDA Makefile command path has been dry-run and still emits the expected nvc
 
 ## Immediate next work
 
-Before declaring the preprocessor broadly brought up, expand focused correctness fixtures for includes, guards, nested macros, conditionals, `#undef`, stringification, token pasting, comments and escapes. After that, continue Stage 3 with lexer/token output and the remaining structural-indexing dependencies.
+Stage 3.5e is complete. Begin Stage 3.6 by porting and validating the production lexer. The initial audit shows direct CUDA memory/event operations and two CUB scan paths (ordered DFA composition and token-count exclusive sum), while no lexer-specific warp shuffle/ballot/PTX dependency has been identified. Reuse the existing portable runtime and `gpu_scan` boundaries, then verify a complete production token stream against CPU expectations before moving to structural indexing.
 
 Performance optimization, including AMD-specific occupancy tuning and faster logical subgroup operations, should follow correctness rather than precede it.
 

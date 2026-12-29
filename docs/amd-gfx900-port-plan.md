@@ -8,7 +8,7 @@ gpucc already contains the compiler pipeline: a host-side virtual file system, G
 
 ## Current baseline
 
-The port has progressed through the Stage 1 and Stage 2 gates and into Stage 3 frontend bring-up. The portable runtime, rocPRIM scan boundary, logical 32-lane compatibility layer, Host VFS path, and production GPU preprocessor now compile for gfx900. A controlled real preprocessing fixture has executed successfully on the WX 9100 target. See [gfx900-port-status.md](gfx900-port-status.md) for the validated status.
+The port has progressed through the Stage 1 and Stage 2 gates and into Stage 3 frontend bring-up. The portable runtime, rocPRIM scan boundary, logical 32-lane compatibility layer, Host VFS path, and production GPU preprocessor now compile for gfx900. The focused Stage 3.5e production preprocessor correctness suite has passed repeatedly on the WX 9100 target, including macros, conditionals, includes/guards, `#pragma once`, stringification/token pasting, lexical edge cases, and multiple translation units. Stage 3.6 lexer bring-up is next. See [gfx900-port-status.md](gfx900-port-status.md) for the validated status.
 
 The main compatibility risk is the MI25 software stack: gfx900 is not in AMD's current officially supported ROCm GPU list. Prove a HIP toolchain can compile and execute on the card before porting the compiler.
 
