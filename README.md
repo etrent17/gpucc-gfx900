@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="gpucc gfx900 — AMD HIP/ROCm port" width="100%">
+  <img src="assets/amd-gfx900.jpeg" alt="gpucc gfx900 — AMD HIP/ROCm port" width="100%">
 </p>
 
 <p align="center">
