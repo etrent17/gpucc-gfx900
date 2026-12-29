@@ -4030,7 +4030,8 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t debug_sched = 0u,
     uint32_t debug_no_owner = 0u,
     uint32_t debug_serialize_funcs = 0u,
-    uint32_t debug_serialize_bulk = 0u)
+    uint32_t debug_serialize_bulk = 0u,
+    uint32_t debug_bulk_limit = UINT32_MAX)
 {
     uint32_t lane = threadIdx.x & 31u;
     uint32_t w_in_blk = threadIdx.x >> 5;
@@ -4347,6 +4348,11 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
             __threadfence();
         }
         uint32_t fslot = atomicAdd(d_next_job, 1u);
+        if (debug_bulk_limit != UINT32_MAX && fslot >= debug_bulk_limit) {
+            if (debug_sched) printf("[PARSE-SCHED] bulk-limit fslot=%u limit=%u\\n", fslot, debug_bulk_limit);
+            if (bulk_lock) atomicExch(bulk_lock, 0u);
+            break;
+        }
         if (fslot >= num_jobs) {
             // Check if all skeletons finished AND all ready chunks drained
             if (*((volatile uint32_t*)&d_par_sched[1u]) >= n_par_funcs &&
@@ -6038,6 +6044,11 @@ void gpu_run_backend_arch_d(
                               : 0u;
         if (n_solo_cap == 0u) drain_lim = 0u;
 
+        uint32_t debug_bulk_limit = UINT32_MAX;
+        if (const char* bl_env = getenv("GPUCC_PARSE_BULK_LIMIT")) {
+            int v = atoi(bl_env);
+            if (v >= 0) debug_bulk_limit = (uint32_t)v;
+        }
         auto launch_parse = [&](uint32_t grid_n, uint32_t bdim, uint32_t phase, const uint32_t* fb_ptr, uint32_t n_fb) {
             if (grid_n == 0) return;
             uint32_t p_lpw = (phase == 1u) ? parse_lpw : 1u;
@@ -6064,7 +6075,8 @@ void gpu_run_backend_arch_d(
                     (getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
                     (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u,
                     getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u),
-                    getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u);
+                    getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u),
+                    debug_bulk_limit;
             } else {
                 k_arch_d_parse_to_ir<false, false><<<grid_n, bdim>>>(
                     ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
@@ -6076,7 +6088,8 @@ void gpu_run_backend_arch_d(
                     (getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
                     (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u,
                     getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u),
-                    getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u);
+                    getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u),
+                    debug_bulk_limit;
             }
             if (debug_parse) {
                 GPU_CHECK(gpu_runtime::last_error());
