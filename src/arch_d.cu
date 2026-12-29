@@ -5326,16 +5326,6 @@ void gpu_run_backend_arch_d(
             ts, d_tus, d_giant_tus, n_giant, d_pre_items, d_pre_cnts);
     }
     if (tr) CUDA_CHECK(cudaEventRecord(de_pre));
-#ifdef GPUCC_USE_HIP
-    // Distinguish earlier asynchronous setup/front-end faults from the
-    // declaration kernel itself. Diagnostic only; remove after isolation.
-    fprintf(stderr, "[HIP-TRACE] pre-declaration synchronization start\\n"); fflush(stderr);
-    CUDA_CHECK(hipGetLastError());
-    CUDA_CHECK(hipDeviceSynchronize());
-    fprintf(stderr, "[HIP-TRACE] pre-declaration synchronization passed tus=%u workers=%u tokens=%u\\n",
-            num_tus, decl_workers, ts.total_tokens);
-    fflush(stderr);
-#endif
     k_arch_d_decl_pass<<<decl_workers, 32>>>(
         ts, d_tus, d_tu_order, num_tus, d_bumps + 8, d_envs, d_raw_jobs, MAX_JOBS_TU,
         d_fcnt, d_decl_scratches, d_deferred, d_bumps + 9, max_deferred,
@@ -5343,13 +5333,6 @@ void gpu_run_backend_arch_d(
         tr ? (d_bumps + 24) : nullptr,
         d_def_inits, d_bumps + 17, max_def_inits,
         d_tu_giant_idx, d_pre_items, d_pre_cnts);
-#ifdef GPUCC_USE_HIP
-    // Stage 4.9 diagnostic: isolate asynchronous declaration kernel faults.
-    fprintf(stderr, "[HIP-TRACE] declaration pass launch complete\\n"); fflush(stderr);
-    CUDA_CHECK(hipGetLastError());
-    CUDA_CHECK(hipDeviceSynchronize());
-    fprintf(stderr, "[HIP-TRACE] declaration pass synchronized\\n"); fflush(stderr);
-#endif
     if (tr) CUDA_CHECK(cudaEventRecord(de_3a));
     // Phase 3B-Struct Part 1A (FAST): 32-thread SMEM 12-field zero-divergence parser (256 thr/SM across 82 SMs!)
     {
@@ -5361,12 +5344,6 @@ void gpu_run_backend_arch_d(
     }
     k_arch_d_decl_deferred_structs_fast<<<sm_cnt * 8u, 32>>>(
         ts, d_def_structs, d_bumps + 10, max_def_structs, d_envs, d_slow_structs, d_bumps + 19);
-#ifdef GPUCC_USE_HIP
-    fprintf(stderr, "[HIP-TRACE] deferred-struct fast launch complete\\n"); fflush(stderr);
-    CUDA_CHECK(hipGetLastError());
-    CUDA_CHECK(hipDeviceSynchronize());
-    fprintf(stderr, "[HIP-TRACE] deferred-struct fast synchronized\\n"); fflush(stderr);
-#endif
     // Read [9]=n_def, [10]=n_def_structs, [17]=n_def_inits, [19]=n_slow_str in ONE tiny D2H!
     uint32_t h_3a_cnts[12] = {};
     CUDA_CHECK(cudaMemcpy(h_3a_cnts, d_bumps + 9, sizeof(uint32_t) * 12, cudaMemcpyDeviceToHost));

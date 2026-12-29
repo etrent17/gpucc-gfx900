@@ -115,7 +115,7 @@ static void print_usage(FILE* fp) {
         "  -h, --help             Show this help message\n"
         "\n"
         "Advanced & daemon options:\n"
-        "  --arch=A|B|C|D         Select GPU backend architecture (default: D)\n"
+        "  --arch=D               Select Architecture D (gfx900 HIP)\n"
         "  --batch-size <N>       Max translation units per GPU wave (default: 96)\n"
         "  --daemon               Run persistent GPU compiler daemon\n"
         "  --client               Compile via resident daemon (or set GPUCC_DAEMON=1)\n"
