@@ -46,9 +46,9 @@ The port should not yet be interpreted as validation of every Vega 10 board, fir
 | Ordered DFA monoid scan | **Validated** |
 | Logical 32-lane collectives on wave64 | **Validated** |
 | Production GPU preprocessor compilation | **Validated** |
-| Real GPU preprocessing on WX 9100 | **Validated — first controlled fixture** |
-| Lexer | Not yet ported/validated |
-| Full structural indexer | Not yet ported/validated |
+| Real GPU preprocessing on WX 9100 | **Validated — focused macro/include/multi-TU fixtures** |\n| Integrated frontend (VFS → preprocessor → lexer → indexer) | **Validated — single- and two-TU fixtures, 20/20 repeated executions** |
+| Production lexer | **Validated — focused fixtures and integration** |
+| Production structural indexer | **Validated — focused fixtures and integration** |
 | Architecture D compiler backend | Not yet ported/validated |
 | End-to-end C → x86-64 object compilation | Not yet available through HIP |
 
@@ -56,7 +56,7 @@ See [docs/gfx900-port-status.md](docs/gfx900-port-status.md) for the detailed br
 
 ## What has actually run on gfx900
 
-The first real preprocessor fixture has now completed successfully on the WX 9100. The test passes a C translation unit through the production Host VFS and GPU preprocessor and verifies the returned source on the CPU.
+The production Host VFS, preprocessor, lexer, and structural indexer have now passed integrated single- and two-TU correctness fixtures on WX 9100-class gfx900 hardware. The user reported 10 consecutive passes of each fixture (20/20) and a subsequent passing 12-target regression suite.
 
 The fixture exercises:
 
@@ -121,7 +121,7 @@ The logical 32-lane compatibility layer is also correctness-first. In particular
 
 ## Roadmap
 
-The immediate work remains frontend bring-up:
+Stage 3 frontend functional acceptance is complete; Stage 4 backend bring-up is next:
 
 - [x] Prove the gfx900 HIP toolchain.
 - [x] Establish a portable runtime and execute an original GPUCC kernel.
@@ -129,9 +129,9 @@ The immediate work remains frontend bring-up:
 - [x] Port the Host VFS boundary.
 - [x] Compile the production GPU preprocessor for gfx900.
 - [x] Execute and validate the first real preprocessing fixture.
-- [ ] Expand preprocessor correctness fixtures: includes, guards, nested macros, `#undef`, stringification, token pasting, comments and escapes.
-- [ ] Port and validate lexer/token output.
-- [ ] Port and validate the complete structural indexer.
+- [x] Expand preprocessor correctness fixtures: includes, guards, nested macros, `#undef`, stringification, token pasting, comments and escapes.
+- [x] Port and validate lexer/token output.
+- [x] Port and validate the production structural indexer in focused fixtures.\n- [x] Integrate VFS, preprocessor, lexer and indexer; validate single- and multi-TU fixtures and repeated runs.
 - [ ] Bring up Architecture D.
 - [ ] Compile and run a small C program end-to-end through the HIP path.
 - [ ] Run broader correctness suites and real codebases.

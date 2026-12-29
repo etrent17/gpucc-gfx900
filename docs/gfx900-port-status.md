@@ -72,7 +72,7 @@ The validated Stage 2 checkpoint is commit `74d79e6f0aab7e85c91e80344281cefaf806
 
 ## Stage 3 — frontend bring-up
 
-**Result: in progress. Production preprocessor and lexer gates have passed on WX 9100/gfx900; structural-indexer bring-up is next.**
+**Result: Stage 3 functional acceptance passed on WX 9100/gfx900, based on reported hardware fixture results.**
 
 ### Stage 3.1 — dependency audit
 
@@ -197,11 +197,24 @@ The production lexer was routed through the shared runtime and scan abstractions
 
 A focused execution fixture feeds known preprocessed C through the actual production lexer and CPU-verifies the complete token stream: token kinds, source offsets/lengths, integer literal values, flags, and the trailing `TK_EOF` emitted from the production NUL TU separator. The verified fixture passed on WX 9100/gfx900.
 
-### Stage 3.7 — structural indexer audit
+### Stage 3.7 — structural indexer portability and validation
 
 The production structural indexer is approximately 402 lines. The audit identified existing CUB block reductions/scans inside kernels, two device-level exclusive scans, radix sorting of TU EOF indices, radix sorting of structural key/value pairs, and direct CUDA allocation/event/memory operations. No separate lexer-style warp shuffle/ballot/PTX dependency was identified in this file.
 
-The next portability work should introduce/test rocPRIM-compatible block primitive and radix-sort boundaries before integrating them into the production indexer. The previously validated shared brace-linking kernel remains the final link stage reference.
+Portable radix-sort and block-reduce/exclusive-scan boundaries were introduced and CPU-verified on gfx900. The production structural indexer was routed through these boundaries and compiled for gfx900. A production lexer + structural-indexer fixture passed CPU reference checks for TU token ranges, brace depth, and matching brace indices.
+
+### Stage 3.8 — integrated frontend
+
+**Result: functional acceptance passed on the reported WX 9100-class gfx900 hardware.**
+
+- **3.8a:** Host VFS, production preprocessor, lexer, and structural indexer executed together on one controlled C translation unit.
+- **3.8b:** Expanded the fixture to check the complete expected token sequence, kinds, spellings, integer literal values, flags, source bounds, TU range, NUL-separated EOF, and structural depth/matches.
+- **3.8c:** A separate two-TU fixture exercised a shared guarded header, independent per-TU macro values, nested braces, token ranges, and separate EOF markers.
+- **3.8d:** User reported 10 consecutive passing executions of each integrated fixture (20/20 total), followed by passing builds and executions of all 12 regression targets: scan, group32, four preprocessor fixtures, lexer, sort, block, indexer, and both integrated frontend fixtures.
+
+The acceptance record is based on user-reported physical-hardware execution; the GitHub integration itself cannot independently run the HIP tests on that host. No numerical performance claims follow from these correctness-first `-O0` fixtures. Kernel logs and detailed ROCm/toolchain version output were not supplied with this final report, so absence of GPU reset events cannot be independently certified.
+
+**Stage 3 exit boundary:** Focused integrated frontend correctness and repeated execution are demonstrated. Dedicated chunk/block-boundary stress, broad C-language conformance, complete CUDA hardware regression, Architecture D HIP backend, x86-64 object generation, and end-to-end C compilation remain unproven. The HIP full compiler build is not yet supported by the Makefile.
 
 ## Regression state
 
@@ -224,30 +237,23 @@ The CUDA Makefile command path has been dry-run and still emits the expected nvc
 
 ### Demonstrated
 
-- HIP device code on gfx900.
-- Portable runtime operations.
-- rocPRIM prefix scans, including ordered DFA composition.
-- Logical 32-lane collective behavior required by current preprocessor work.
-- Host VFS GPU upload.
-- Original GPUCC brace-linking kernel.
-- Production GPU preprocessor compilation.
-- One real, verified preprocessing fixture on WX 9100.
+- HIP runtime and original GPUCC device kernels on WX 9100-class gfx900.
+- Portable runtime, scans, logical group32, radix sort, and block primitives.
+- Host VFS and production preprocessor, lexer, and structural indexer.
+- Single-TU and two-TU integrated frontend fixtures with CPU verification.
+- Twenty consecutive integrated executions and twelve focused regression targets, reported passing on hardware.
 
 ### Not yet demonstrated
 
-- Full language-level preprocessor conformance beyond the focused Stage 3.5e fixture suite.
-- Full structural-indexing pipeline on HIP.
-- Architecture D on HIP.
-- x86-64 object emission through the AMD path.
-- End-to-end compilation of a C program through the AMD path.
-- Existing large upstream codebases through the AMD port.
-- Meaningful performance comparisons.
+- Dedicated chunk/block-boundary stress and broad language conformance.
+- Complete CUDA hardware regression on this fork.
+- Architecture D/backend compilation on HIP.
+- AMD-path x86-64 object emission or end-to-end C compilation.
+- Large upstream codebase compatibility and meaningful benchmarks.
 
 ## Immediate next work
 
-Stage 3.6 is complete. Begin Stage 3.7 with focused portability boundaries for the structural indexer's CUB block primitives and radix sorting. Test ordering, stability where relevant, temporary-storage behavior, and CPU reference results independently before production integration. Then port the remaining indexer runtime/scan operations and validate matching/depth metadata from real lexer output.
-
-Performance optimization, including AMD-specific occupancy tuning and faster logical subgroup operations, should follow correctness rather than precede it.
+Stage 3 functional acceptance is complete. Begin Stage 4 with an Architecture D/backend dependency audit, identify CUDA/CUB/runtime boundaries, and define small independent HIP compile and execution gates. Preserve the CUDA implementation and do not claim full compiler support until end-to-end generated objects are verified.
 
 ## Working rules
 
