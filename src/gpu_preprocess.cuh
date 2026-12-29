@@ -1,6 +1,6 @@
 #pragma once
 #include "common.cuh"
-#include <cub/cub.cuh>
+#include "gpu_scan.cuh"
 #include <vector>
 #include <algorithm>
 
@@ -11685,14 +11685,14 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
 
     DfaComposeOp dfa_op;
     size_t tb1 = 0, tb2 = 0;
-    CUDA_CHECK(cub::DeviceScan::ExclusiveScan(nullptr, tb1, d_vdfa, d_vdfa_pre, dfa_op, DFA_IDENTITY, vchunks));
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tb2, d_vnl, d_vnl_pre, vchunks + 1));
+    CUDA_CHECK(gpu_scan::exclusive_scan(nullptr, tb1, d_vdfa, d_vdfa_pre, dfa_op, DFA_IDENTITY, vchunks));
+    CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tb2, d_vnl, d_vnl_pre, vchunks + 1));
     void* d_vtmp = C.cub_tmp.ensure<uint8_t>((tb1 > tb2 ? tb1 : tb2) + 16);
-    CUDA_CHECK(cub::DeviceScan::ExclusiveScan(d_vtmp, tb1, d_vdfa, d_vdfa_pre, dfa_op, DFA_IDENTITY, vchunks));
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_vtmp, tb2, d_vnl, d_vnl_pre, vchunks + 1));
+    CUDA_CHECK(gpu_scan::exclusive_scan(d_vtmp, tb1, d_vdfa, d_vdfa_pre, dfa_op, DFA_IDENTITY, vchunks));
+    CUDA_CHECK(gpu_scan::exclusive_sum(d_vtmp, tb2, d_vnl, d_vnl_pre, vchunks + 1));
 
     k_vfs_dir_count<<<vgrid64, 64>>>(vfs.d_data, vn, d_vdfa_pre, d_vnl_pre, d_vdcnt, d_chunk_st, vchunks);
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_vtmp, tb2, d_vdcnt, d_vdoff, vchunks + 1));
+    CUDA_CHECK(gpu_scan::exclusive_sum(d_vtmp, tb2, d_vdcnt, d_vdoff, vchunks + 1));
     uint32_t total_dirs = 0;
     CUDA_CHECK(cudaMemcpy(&total_dirs, d_vdoff + vchunks, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     C.total_dirs = total_dirs;
@@ -11833,9 +11833,9 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
                 vfs, d_dirs, d_owner_fid, d_fdir_s, d_fdir_e, d_fbase_nl, d_chunk_st,
                 total_dirs, d_ggid, num_vfs_giants, d_gt_cnt, d_gg_meta);
             size_t tbt = 0;
-            CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tbt, d_gt_cnt, d_gt_off, num_vfs_giants + 1));
+            CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tbt, d_gt_cnt, d_gt_off, num_vfs_giants + 1));
             void* d_ttmp = C.cub_tmp.ensure<uint8_t>(tbt + 16);
-            CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_ttmp, tbt, d_gt_cnt, d_gt_off, num_vfs_giants + 1));
+            CUDA_CHECK(gpu_scan::exclusive_sum(d_ttmp, tbt, d_gt_cnt, d_gt_off, num_vfs_giants + 1));
             CUDA_CHECK(cudaMemcpy(&total_gtiles, d_gt_off + num_vfs_giants, sizeof(uint32_t), cudaMemcpyDeviceToHost));
 
             d_gt_desc = C.gtile_desc.ensure<GiantTileDesc>(total_gtiles + 1);
@@ -11855,9 +11855,9 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
                 vfs.d_data, d_chunk_st, d_hbloom, d_gt_desc, d_gg_meta, d_gt_pbal, total_gtiles, d_gt_ccnt, d_gt_cuts);
 
             size_t tbc = 0;
-            CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tbc, d_gt_ccnt, d_gt_coff, total_gtiles + 1));
+            CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tbc, d_gt_ccnt, d_gt_coff, total_gtiles + 1));
             void* d_ctmp = C.cub_tmp.ensure<uint8_t>(tbc + 16);
-            CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_ctmp, tbc, d_gt_ccnt, d_gt_coff, total_gtiles + 1));
+            CUDA_CHECK(gpu_scan::exclusive_sum(d_ctmp, tbc, d_gt_ccnt, d_gt_coff, total_gtiles + 1));
             uint32_t total_gcuts = 0;
             CUDA_CHECK(cudaMemcpy(&total_gcuts, d_gt_coff + total_gtiles, sizeof(uint32_t), cudaMemcpyDeviceToHost));
             d_gflat = C.gflat_cuts.ensure<uint32_t>(total_gcuts + 1);
@@ -11866,9 +11866,9 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
         }
         if (tr0) cudaEventRecord(p0c[3]);
         size_t tbg = 0;
-        CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tbg, d_gcnt, d_goff, num_vfs_gaps + 1));
+        CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tbg, d_gcnt, d_goff, num_vfs_gaps + 1));
         void* d_gtmp = C.cub_tmp.ensure<uint8_t>(tbg + 16);
-        CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_gtmp, tbg, d_gcnt, d_goff, num_vfs_gaps + 1));
+        CUDA_CHECK(gpu_scan::exclusive_sum(d_gtmp, tbg, d_gcnt, d_goff, num_vfs_gaps + 1));
         uint32_t total_vfs_sub = 0;
         CUDA_CHECK(cudaMemcpy(&total_vfs_sub, d_goff + num_vfs_gaps, sizeof(uint32_t), cudaMemcpyDeviceToHost));
         VfsSubChunk* d_vsub = C.vfs_subchunks.ensure<VfsSubChunk>(total_vfs_sub + 1);
@@ -11993,9 +11993,9 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
             d_escr, 262144u, d_wout, 262144u, d_sbuf, d_sbump, 8ULL * 1024 * 1024, d_clen, d_soff, nullptr);
 
         size_t tb = 0;
-        CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tb, d_clen, d_coff, tmpl_nc + 1));
+        CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tb, d_clen, d_coff, tmpl_nc + 1));
         void* dt = C.cub_tmp.ensure<uint8_t>(tb + 16);
-        CUDA_CHECK(cub::DeviceScan::ExclusiveSum(dt, tb, d_clen, d_coff, tmpl_nc + 1));
+        CUDA_CHECK(gpu_scan::exclusive_sum(dt, tb, d_clen, d_coff, tmpl_nc + 1));
         uint32_t tbytes = 0;
         CUDA_CHECK(cudaMemcpy(&tbytes, d_coff + tmpl_nc, sizeof(uint32_t), cudaMemcpyDeviceToHost));
         C.tmpl_pp_len = tbytes;
@@ -12248,9 +12248,9 @@ inline void run_gpu_preprocessor(
     if (tr) cudaEventRecord(et1);
 
     size_t tb = 0;
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tb, d_tu_ccnt, d_tu_coff, num_tus + 1));
+    CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tb, d_tu_ccnt, d_tu_coff, num_tus + 1));
     void* d_tmp = C.cub_tmp.ensure<uint8_t>(tb + 16);
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_tmp, tb, d_tu_ccnt, d_tu_coff, num_tus + 1));
+    CUDA_CHECK(gpu_scan::exclusive_sum(d_tmp, tb, d_tu_ccnt, d_tu_coff, num_tus + 1));
 
     uint32_t raw_total = 0;
     CUDA_CHECK(cudaMemcpy(&raw_total, d_tu_coff + num_tus, sizeof(uint32_t), cudaMemcpyDeviceToHost));
@@ -12270,9 +12270,9 @@ inline void run_gpu_preprocessor(
         k_pp_presplit_count<<<rgrid, 256u>>>(
             d_raw_flat, raw_total, (const uint32_t*)C.gap_sub_cnt.ptr, C.num_vfs_gaps, d_split_cnt);
         size_t tbs = 0;
-        CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tbs, d_split_cnt, d_split_off, raw_total + 1));
+        CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tbs, d_split_cnt, d_split_off, raw_total + 1));
         d_tmp = C.cub_tmp.ensure<uint8_t>(tbs + 16);
-        CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_tmp, tbs, d_split_cnt, d_split_off, raw_total + 1));
+        CUDA_CHECK(gpu_scan::exclusive_sum(d_tmp, tbs, d_split_cnt, d_split_off, raw_total + 1));
 
         uint32_t total_chunks_tmp = 0;
         CUDA_CHECK(cudaMemcpy(&total_chunks_tmp, d_split_off + raw_total, sizeof(uint32_t), cudaMemcpyDeviceToHost));
@@ -12384,10 +12384,10 @@ inline void run_gpu_preprocessor(
                     uint32_t mgrid = (tot_m + 127u) / 128u;
                     k_pp_count_tu_misses<<<mgrid, 128u>>>(d_flat_chunks, d_h, n_h, d_u, n_u, d_e, n_e, d_hcnt, d_ucnt);
                     size_t tbm = 0;
-                    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tbm, d_ucnt, d_uoff, num_tus + 1));
+                    CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tbm, d_ucnt, d_uoff, num_tus + 1));
                     void* d_tmpm = C.cub_tmp.ensure<uint8_t>(tbm + 16);
-                    if (n_h > 0u) CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_tmpm, tbm, d_hcnt, d_hoff, num_tus + 1));
-                    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_tmpm, tbm, d_ucnt, d_uoff, num_tus + 1));
+                    if (n_h > 0u) CUDA_CHECK(gpu_scan::exclusive_sum(d_tmpm, tbm, d_hcnt, d_hoff, num_tus + 1));
+                    CUDA_CHECK(gpu_scan::exclusive_sum(d_tmpm, tbm, d_ucnt, d_uoff, num_tus + 1));
                     k_pp_scatter_tu_misses<<<mgrid, 128u>>>(d_flat_chunks, d_h, n_h, d_u, n_u, d_e, n_e, d_hoff, d_uoff, d_hpos, d_upos, d_scid);
                     d_feed = d_scid;
                 } else if (n_h > 0u || n_e > 0u) {
@@ -12457,9 +12457,9 @@ inline void run_gpu_preprocessor(
     if (tr) cudaEventRecord(et2);
 
     size_t tb2 = 0;
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, tb2, d_cout_len, d_cout_off, total_chunks + 1));
+    CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tb2, d_cout_len, d_cout_off, total_chunks + 1));
     d_tmp = C.cub_tmp.ensure<uint8_t>(tb2 + 16);
-    CUDA_CHECK(cub::DeviceScan::ExclusiveSum(d_tmp, tb2, d_cout_len, d_cout_off, total_chunks + 1));
+    CUDA_CHECK(gpu_scan::exclusive_sum(d_tmp, tb2, d_cout_len, d_cout_off, total_chunks + 1));
 
     uint32_t total_pp_bytes = 0;
     CUDA_CHECK(cudaMemcpy(&total_pp_bytes, d_cout_off + total_chunks, sizeof(uint32_t), cudaMemcpyDeviceToHost));

@@ -47,3 +47,9 @@ host-vfs-test: build/host-vfs-test-$(BACKEND)-$(GPU_ARCH)
 build/host-vfs-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_host_vfs_test.cu src/host_vfs.hpp src/common.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@
+
+.PHONY: preprocessor-compile-test
+preprocessor-compile-test: build/preprocessor-compile-test-$(BACKEND)-$(GPU_ARCH)
+build/preprocessor-compile-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_preprocessor_compile_test.cu src/gpu_preprocess.cuh src/gpu_scan.cuh src/common.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
