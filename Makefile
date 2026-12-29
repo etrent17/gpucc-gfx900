@@ -99,3 +99,7 @@ preprocessor-multitu-fixture-test:
 .PHONY: lexer-compile-test
 lexer-compile-test:
 	$(MAKE) -f tests/gpu-runtime.mk lexer-compile-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: lexer-fixture-test
+lexer-fixture-test:
+	$(MAKE) -f tests/gpu-runtime.mk lexer-fixture-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))

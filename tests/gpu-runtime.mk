@@ -83,3 +83,9 @@ lexer-compile-test: build/lexer-compile-test-$(BACKEND)-$(GPU_ARCH)
 build/lexer-compile-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_lexer_compile_test.cu src/gpu_lexer.cuh src/gpu_scan.cuh src/common.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
+
+.PHONY: lexer-fixture-test
+lexer-fixture-test: build/lexer-fixture-test-$(BACKEND)-$(GPU_ARCH)
+build/lexer-fixture-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_lexer_fixture_test.cu src/gpu_lexer.cuh src/gpu_scan.cuh src/common.cuh src/token_kind.cuh src/lex_dfa.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
