@@ -1,4 +1,5 @@
 #ifdef GPUCC_USE_HIP
+#include "gpu_arch_d_primitives.cuh"
 #include "gpu_arch_d_hip_compat.cuh"
 #endif
 #include "compiler_api.hpp"
@@ -12,9 +13,7 @@
 #include "gpu_elf.cuh"
 #include "host_asm_emit.hpp"
 #include "host_elf_merge.hpp"
-#ifdef GPUCC_USE_HIP
-#include "gpu_arch_d_primitives.cuh"
-#else
+#ifndef GPUCC_USE_HIP
 #include <cub/cub.cuh>
 #endif
 #include <chrono>
