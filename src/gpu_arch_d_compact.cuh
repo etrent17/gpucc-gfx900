@@ -1,4 +1,5 @@
 #pragma once
+#include "gpu_x86_enc.cuh"
 #include "gpu_types.cuh"
 // Shared production Architecture D compaction and BFS seeding kernel.
 // Note: mark internal kernels uniquely to avoid ODR collisions with arch_abc.cu!
