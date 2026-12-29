@@ -93,15 +93,7 @@ __global__ void k_compact_and_seed_d(
     }
 }
 
-__global__ void k_extract_tu_toks(
-    const TuDesc* __restrict__ d_tus, uint32_t num_tus,
-    uint32_t* __restrict__ d_keys, uint32_t* __restrict__ d_vals)
-{
-    uint32_t tu = blockIdx.x * blockDim.x + threadIdx.x;
-    if (tu >= num_tus) return;
-    d_keys[tu] = d_tus[tu].tok_count;
-    d_vals[tu] = tu;
-}
+#include "gpu_arch_d_extract.cuh"
 
 // Tag all non-synth string offsets in built Multi-PCH TuEnvs with 0x40000000u (pch_src)
 // and mark all PCH FuncJobs with FJ_IN_PCH_TS (256u)!
