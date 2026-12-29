@@ -41,3 +41,9 @@ common-test: build/common-test-$(BACKEND)-$(GPU_ARCH)
 build/common-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_common_test.cu src/common.cuh src/gpu_runtime.cuh src/token_kind.cuh src/lex_dfa.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@
+
+.PHONY: host-vfs-test
+host-vfs-test: build/host-vfs-test-$(BACKEND)-$(GPU_ARCH)
+build/host-vfs-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_host_vfs_test.cu src/host_vfs.hpp src/common.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@

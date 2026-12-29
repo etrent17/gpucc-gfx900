@@ -202,9 +202,9 @@ struct DaemonVfsCache {
 
     char* ensure_pinned_upload(size_t bytes) {
         if (bytes > pinned_upload_cap) {
-            if (pinned_upload_ptr) cudaFreeHost(pinned_upload_ptr);
+            if (pinned_upload_ptr) gpu_runtime::release_host(pinned_upload_ptr);
             size_t nc = (bytes < 64ULL * 1024 * 1024) ? (64ULL * 1024 * 1024) : ((bytes + (bytes >> 2) + 4095u) & ~size_t(4095u));
-            if (cudaMallocHost(&pinned_upload_ptr, nc) != cudaSuccess) {
+            if (gpu_runtime::allocate_host(&pinned_upload_ptr, nc) != gpu_runtime::success) {
                 pinned_upload_ptr = nullptr;
                 pinned_upload_cap = 0;
                 return nullptr;
@@ -215,7 +215,7 @@ struct DaemonVfsCache {
     }
 
     ~DaemonVfsCache() {
-        if (pinned_upload_ptr) { cudaFreeHost(pinned_upload_ptr); pinned_upload_ptr = nullptr; }
+        if (pinned_upload_ptr) { gpu_runtime::release_host(pinned_upload_ptr); pinned_upload_ptr = nullptr; }
     }
 
     static inline size_t shard_of(const std::string& s) {
@@ -263,16 +263,16 @@ struct PersistentVfsSlab {
     char* ensure(size_t bytes) {
         size_t need = bytes + 1024;
         if (need > cap) {
-            if (d_base) CUDA_CHECK(cudaFree(d_base));
+            if (d_base) CUDA_CHECK(gpu_runtime::release(d_base));
             size_t alloc_sz = (need < 64ULL * 1024 * 1024) ? (64ULL * 1024 * 1024) : (need + (need >> 2));
-            CUDA_CHECK(cudaMalloc(&d_base, alloc_sz));
+            CUDA_CHECK(gpu_runtime::allocate(&d_base, alloc_sz));
             cap = alloc_sz;
         }
         gen++;
         return d_base + ((size_t)(gen & 15u) * 64u);
     }
     void release() {
-        if (d_base) { cudaFree(d_base); d_base = nullptr; cap = 0; }
+        if (d_base) { gpu_runtime::release(d_base); d_base = nullptr; cap = 0; }
     }
 };
 
@@ -1939,9 +1939,9 @@ struct HostVfsBuilder {
         if (slab) {
             d_slab = slab->ensure(upload_total_bytes);
         } else {
-            CUDA_CHECK(cudaMalloc(&d_slab, upload_total_bytes));
+            CUDA_CHECK(gpu_runtime::allocate(&d_slab, upload_total_bytes));
         }
-        CUDA_CHECK(cudaMemcpy(d_slab, upload_ptr, upload_total_bytes, cudaMemcpyHostToDevice));
+        CUDA_CHECK(gpu_runtime::copy(d_slab, upload_ptr, upload_total_bytes, gpu_runtime::host_to_device));
 
         out_vfs.d_data    = d_slab;
         out_vfs.d_paths   = d_slab + off_paths;
@@ -1977,7 +1977,7 @@ struct HostVfsBuilder {
     }
 
     static void free_gpu(GpuVfs& v) {
-        if (v.d_data) cudaFree(v.d_data);
+        if (v.d_data) gpu_runtime::release(v.d_data);
         memset(&v, 0, sizeof(v));
     }
 

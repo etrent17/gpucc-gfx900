@@ -71,3 +71,7 @@ group32-test:
 .PHONY: common-test
 common-test:
 	$(MAKE) -f tests/gpu-runtime.mk common-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: host-vfs-test
+host-vfs-test:
+	$(MAKE) -f tests/gpu-runtime.mk host-vfs-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
