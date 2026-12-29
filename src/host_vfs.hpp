@@ -202,7 +202,7 @@ struct DaemonVfsCache {
 
     char* ensure_pinned_upload(size_t bytes) {
         if (bytes > pinned_upload_cap) {
-            if (pinned_upload_ptr) gpu_runtime::release_host(pinned_upload_ptr);
+            if (pinned_upload_ptr) { CUDA_CHECK(gpu_runtime::release_host(pinned_upload_ptr)); pinned_upload_ptr = nullptr; pinned_upload_cap = 0; }
             size_t nc = (bytes < 64ULL * 1024 * 1024) ? (64ULL * 1024 * 1024) : ((bytes + (bytes >> 2) + 4095u) & ~size_t(4095u));
             if (gpu_runtime::allocate_host(&pinned_upload_ptr, nc) != gpu_runtime::success) {
                 pinned_upload_ptr = nullptr;
@@ -215,7 +215,7 @@ struct DaemonVfsCache {
     }
 
     ~DaemonVfsCache() {
-        if (pinned_upload_ptr) { gpu_runtime::release_host(pinned_upload_ptr); pinned_upload_ptr = nullptr; }
+        if (pinned_upload_ptr) { CUDA_CHECK(gpu_runtime::release_host(pinned_upload_ptr)); pinned_upload_ptr = nullptr; pinned_upload_cap = 0; }
     }
 
     static inline size_t shard_of(const std::string& s) {
@@ -272,7 +272,7 @@ struct PersistentVfsSlab {
         return d_base + ((size_t)(gen & 15u) * 64u);
     }
     void release() {
-        if (d_base) { gpu_runtime::release(d_base); d_base = nullptr; cap = 0; }
+        if (d_base) { CUDA_CHECK(gpu_runtime::release(d_base)); d_base = nullptr; cap = 0; }
     }
 };
 
@@ -1977,7 +1977,7 @@ struct HostVfsBuilder {
     }
 
     static void free_gpu(GpuVfs& v) {
-        if (v.d_data) gpu_runtime::release(v.d_data);
+        if (v.d_data) CUDA_CHECK(gpu_runtime::release(v.d_data));
         memset(&v, 0, sizeof(v));
     }
 
