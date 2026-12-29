@@ -221,7 +221,7 @@ struct DaemonState {
     }
 
     void init_once() {
-        hipFree(nullptr);
+        CUDA_CHECK(hipFree(nullptr));
         CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, 49152));
         (void)gpu_dev_info();
         bool high_vram = (gpu_dev_info().vram_bytes >= (20ULL << 30));
@@ -386,7 +386,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     std::thread cuda_init_thr;
     if (!daemon) {
         cuda_init_thr = std::thread([]() {
-            hipFree(nullptr);
+            CUDA_CHECK(hipFree(nullptr));
             CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, 49152));
             (void)gpu_dev_info();
         });
