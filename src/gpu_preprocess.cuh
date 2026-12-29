@@ -11450,13 +11450,13 @@ struct PpDevBuf {
         size_t bytes = count * sizeof(T);
         if (bytes == 0) bytes = 16;
         if (bytes > cap) {
-            if (ptr) CUDA_CHECK(gpu_runtime::release(ptr));
+            if (ptr) CUDA_CHECK(CUDA_CHECK(gpu_runtime::release(ptr)));
             CUDA_CHECK(gpu_runtime::allocate(&ptr, bytes));
             cap = bytes;
         }
         return (T*)ptr;
     }
-    void release() { if (ptr) { gpu_runtime::release(ptr); ptr = nullptr; cap = 0; } }
+    void release() { if (ptr) { CUDA_CHECK(gpu_runtime::release(ptr)); ptr = nullptr; cap = 0; } }
 };
 
 // Two-stage miss deduplication + TRUE super-heavy-first LPT bucketing (top ~1% stragglers launch at t=0.00ms!)
@@ -11605,14 +11605,14 @@ struct GpuPpCache {
 
     void init_events() {
         if (!e0) {
-            CUDA_CHECK(gpu_runtime::event_create(&e0));
+            CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_create(&e0)));
             gpu_prefer_max_l1(k_vfs_fold_tmpl_ifs);
             CUDA_CHECK(gpu_runtime::prefer_shared(k_pp_skeleton_fast, 100));
             CUDA_CHECK(gpu_runtime::prefer_shared(k_pp_skeleton, 100));
             CUDA_CHECK(gpu_runtime::prefer_shared(k_pp_fast_resolve, 100));
             CUDA_CHECK(gpu_runtime::prefer_shared(k_pp_expand_misses, 50));
         }
-        if (!e1) CUDA_CHECK(gpu_runtime::event_create(&e1));
+        if (!e1) CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_create(&e1)));
     }
 
     void release_all() {
@@ -11640,8 +11640,8 @@ struct GpuPpCache {
         tiles.release(); miss_cids.release(); dedup_ht.release(); heavy_cids.release(); uniq_cids.release(); dup_cids.release(); rem_cids.release(); cout_len.release(); cout_off.release(); stage_off.release(); stage_buf.release(); exp_scr.release(); worker_out.release(); exp_ccache.release(); exp_cc_text.release();
         tu_mcnt.release(); tu_hcnt.release(); tu_moff.release(); tu_hoff.release(); tu_hpos.release(); tu_upos.release(); sorted_cids.release();
         cub_tmp.release(); counters.release();
-        if (e0) { gpu_runtime::event_destroy(e0); e0 = nullptr; }
-        if (e1) { gpu_runtime::event_destroy(e1); e1 = nullptr; }
+        if (e0) { CUDA_CHECK(gpu_runtime::event_destroy(e0)); e0 = nullptr; }
+        if (e1) { CUDA_CHECK(gpu_runtime::event_destroy(e1)); e1 = nullptr; }
     }
 };
 
@@ -11668,9 +11668,9 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
     bool tr0 = (getenv("GPUCC_TRACE") != nullptr);
     gpu_runtime::Event p0e[8], p0c[5];
     if (tr0) {
-        for (int i = 0; i < 8; i++) gpu_runtime::event_create(&p0e[i]);
-        for (int i = 0; i < 5; i++) gpu_runtime::event_create(&p0c[i]);
-        gpu_runtime::event_record(p0e[0]);
+        for (int i = 0; i < 8; i++) CUDA_CHECK(gpu_runtime::event_create(&p0e[i]));
+        for (int i = 0; i < 5; i++) CUDA_CHECK(gpu_runtime::event_create(&p0c[i]));
+        CUDA_CHECK(gpu_runtime::event_record(p0e[0]));
     }
 
     uint32_t vn = vfs.data_size;
@@ -11727,10 +11727,10 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
         k_vfs_dir_owner<<<(total_dirs + 255) / 256, 256>>>(
             vfs.d_files, vfs.num_files, d_dir_keys, total_dirs, d_owner_fid);
     }
-    if (tr0) gpu_runtime::event_record(p0e[1]);
+    if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0e[1]));
 
-    gpu_runtime::release(d_vdfa); gpu_runtime::release(d_vdfa_pre); gpu_runtime::release(d_vnl);
-    gpu_runtime::release(d_vdcnt); gpu_runtime::release(d_vdoff); gpu_runtime::release(d_dir_keys);
+    CUDA_CHECK(gpu_runtime::release(d_vdfa)); CUDA_CHECK(gpu_runtime::release(d_vdfa_pre)); CUDA_CHECK(gpu_runtime::release(d_vnl));
+    CUDA_CHECK(gpu_runtime::release(d_vdcnt)); CUDA_CHECK(gpu_runtime::release(d_vdoff)); CUDA_CHECK(gpu_runtime::release(d_dir_keys));
 
     // Build shared immutable VfsMacroDef pool + global Bloom filters!
     uint32_t max_defs   = total_dirs + 2048u;
@@ -11771,7 +11771,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
 
     uint32_t h_cnts[4] = {};
     CUDA_CHECK(gpu_runtime::copy(h_cnts, d_cnts, sizeof(uint32_t) * 4, gpu_runtime::device_to_host));
-    if (tr0) gpu_runtime::event_record(p0e[2]);
+    if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0e[2]));
     C.num_vmd_defs = h_cnts[0];
     uint32_t num_predefs = h_cnts[3];
 
@@ -11802,12 +11802,12 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
         CUDA_CHECK(gpu_runtime::copy(d_hbloom, d_hbloom2, PP_HBLOOM_WORDS * sizeof(uint32_t), gpu_runtime::device_to_device));
         k_vfs_propagate_heavy_macros<<<mgrid, 256>>>(d_defs, C.num_vmd_defs, d_text, d_hbloom2, d_hbloom);
     }
-    if (tr0) gpu_runtime::event_record(p0c[0]);
+    if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0c[0]));
     if (total_dirs > 0) {
         k_vfs_classify_gaps<<<(total_dirs + 255) / 256, 256>>>(
             vfs, d_dirs, d_owner_fid, d_fdir_s, total_dirs, d_gbloom, d_hbloom);
     }
-    if (tr0) gpu_runtime::event_record(p0c[1]);
+    if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0c[1]));
     // Pre-split ALL static VFS gaps ONCE across 82 SMs (makes Pass 1.5 an O(1) zero-scan table lookup!)
     uint32_t num_vfs_gaps = total_dirs + vfs.num_files;
     C.num_vfs_gaps = num_vfs_gaps;
@@ -11824,7 +11824,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
             total_dirs, num_vfs_gaps, norm_tgt, d_gcnt, d_ggid, d_cnts + 6);
         uint32_t num_vfs_giants = 0;
         CUDA_CHECK(gpu_runtime::copy(&num_vfs_giants, d_cnts + 6, sizeof(uint32_t), gpu_runtime::device_to_host));
-        if (tr0) gpu_runtime::event_record(p0c[2]);
+        if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0c[2]));
         uint32_t total_gtiles = 0;
         uint32_t*      d_gt_cnt  = nullptr;
         uint32_t*      d_gt_off  = nullptr;
@@ -11874,7 +11874,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
             k_vfs_giant_compact_cuts<<<total_gtiles, 128u>>>(d_gt_ccnt, d_gt_coff, d_gt_cuts, total_gtiles, d_gflat);
             k_vfs_giant_fill_gap_cnt<<<gng, 64u>>>(d_ggid, d_gt_cnt, d_gt_off, d_gt_coff, num_vfs_giants, d_gcnt);
         }
-        if (tr0) gpu_runtime::event_record(p0c[3]);
+        if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0c[3]));
         size_t tbg = 0;
         CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tbg, d_gcnt, d_goff, num_vfs_gaps + 1));
         void* d_gtmp = C.cub_tmp.ensure<uint8_t>(tbg + 16);
@@ -11885,19 +11885,19 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
         k_vfs_presplit_small_emit<<<ggrid, 256u>>>(
             vfs, d_dirs, d_owner_fid, d_fdir_s, d_fdir_e, d_fbase_nl, d_hbloom,
             total_dirs, num_vfs_gaps, norm_tgt, d_goff, d_vsub);
-        if (tr0) gpu_runtime::event_record(p0c[4]);
+        if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0c[4]));
         if (total_gtiles > 0) {
             k_vfs_giant_tile_emit<<<total_gtiles, 128u>>>(
                 vfs.d_data, d_vnl_pre, d_gbloom, d_gt_desc, d_gg_meta, d_gt_cnt, d_gt_off,
                 d_gt_ccnt, d_gt_coff, d_gflat, d_goff, total_gtiles, d_vsub);
         }
     } else if (tr0) {
-        gpu_runtime::event_record(p0c[2]); gpu_runtime::event_record(p0c[3]); gpu_runtime::event_record(p0c[4]);
+        CUDA_CHECK(gpu_runtime::event_record(p0c[2])); CUDA_CHECK(gpu_runtime::event_record(p0c[3])); CUDA_CHECK(gpu_runtime::event_record(p0c[4]));
     }
-    if (tr0) gpu_runtime::event_record(p0e[3]);
+    if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0e[3]));
     k_vfs_link_if_and_guards<<<(vfs.num_files + 255) / 256, 256>>>(
         vfs, d_dirs, d_fdir_s, d_fdir_e, d_ubloom, d_pure_g);
-    if (tr0) gpu_runtime::event_record(p0e[4]);
+    if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0e[4]));
 
     // Build Template Snapshot (CLI -D predefs + -include forced headers ONCE!)
     uint32_t once_words = (vfs.num_files + 31) / 32 + 1;
@@ -11937,7 +11937,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
         vfs, sh, d_tstate, d_tscr, 65536,
         d_dirs, total_dirs, d_fdir_s, d_fdir_e, d_fbase_nl, d_pure_g,
         d_pids, num_predefs, d_tchunks, 4096, d_cnts + 4, d_tmpl_fids);
-    if (tr0) gpu_runtime::event_record(p0e[5]);
+    if (tr0) CUDA_CHECK(gpu_runtime::event_record(p0e[5]));
 
     // Pass 0.5: Fold ALL template-constant #ifdef/#ifndef/#if/#elif (e.g. Linux IS_ENABLED(CONFIG_*)) ONCE in parallel!
     uint32_t h_folded = 0, h_num_ifs = 0;
@@ -11974,9 +11974,9 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
             CUDA_CHECK(gpu_runtime::copy(&h_folded, d_cnts + 14, sizeof(uint32_t), gpu_runtime::device_to_host));
         }
     }
-    gpu_runtime::release(d_owner_fid);
-    gpu_runtime::release(d_tmpl_fids);
-    gpu_runtime::release(d_reinc_tmpl);
+    CUDA_CHECK(gpu_runtime::release(d_owner_fid));
+    CUDA_CHECK(gpu_runtime::release(d_tmpl_fids));
+    CUDA_CHECK(gpu_runtime::release(d_reinc_tmpl));
 
     uint32_t tmpl_nc = 0;
     CUDA_CHECK(gpu_runtime::copy(&tmpl_nc, d_cnts + 4, sizeof(uint32_t), gpu_runtime::device_to_host));
@@ -12050,28 +12050,28 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
     CUDA_CHECK(gpu_runtime::clear(d_iffbb, 0, sizeof(uint32_t) * 4));
 
     if (tr0) {
-        gpu_runtime::event_record(p0e[6]);
-        CUDA_CHECK(gpu_runtime::synchronize());
+        CUDA_CHECK(gpu_runtime::event_record(p0e[6]));
+        CUDA_CHECK(CUDA_CHECK(gpu_runtime::synchronize()));
         float dfa_ms=0, pre_ms=0, cls_ms=0, lnk_ms=0, tmp_ms=0, fld_ms=0;
         float cm_ms=0, cg_ms=0, psc_ms=0, pgc_ms=0, pse_ms=0, pge_ms=0;
-        gpu_runtime::event_elapsed(&dfa_ms, p0e[0], p0e[1]);
-        gpu_runtime::event_elapsed(&pre_ms, p0e[1], p0e[2]);
-        gpu_runtime::event_elapsed(&cls_ms, p0e[2], p0e[3]);
-        gpu_runtime::event_elapsed(&lnk_ms, p0e[3], p0e[4]);
-        gpu_runtime::event_elapsed(&tmp_ms, p0e[4], p0e[5]);
-        gpu_runtime::event_elapsed(&fld_ms, p0e[5], p0e[6]);
-        gpu_runtime::event_elapsed(&cm_ms,  p0e[2], p0c[0]);
-        gpu_runtime::event_elapsed(&cg_ms,  p0c[0], p0c[1]);
-        gpu_runtime::event_elapsed(&psc_ms, p0c[1], p0c[2]);
-        gpu_runtime::event_elapsed(&pgc_ms, p0c[2], p0c[3]);
-        gpu_runtime::event_elapsed(&pse_ms, p0c[3], p0c[4]);
-        gpu_runtime::event_elapsed(&pge_ms, p0c[4], p0e[3]);
+        CUDA_CHECK(gpu_runtime::event_elapsed(&dfa_ms, p0e[0], p0e[1]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&pre_ms, p0e[1], p0e[2]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&cls_ms, p0e[2], p0e[3]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&lnk_ms, p0e[3], p0e[4]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&tmp_ms, p0e[4], p0e[5]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&fld_ms, p0e[5], p0e[6]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&cm_ms,  p0e[2], p0c[0]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&cg_ms,  p0c[0], p0c[1]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&psc_ms, p0c[1], p0c[2]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&pgc_ms, p0c[2], p0c[3]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&pse_ms, p0c[3], p0c[4]));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&pge_ms, p0c[4], p0e[3]));
         fprintf(stderr, "[TRACE-PP] Pass0+Template cached ONCE (vfs_files=%u dirs=%u vmd_defs=%u folded_ifs=%u/%u tmpl_nc=%u tmpl_pp=%uB) [dfa=%.2f pre=%.2f cls=%.2f(cm=%.2f cg=%.2f psc=%.2f pgc=%.2f pse=%.2f pge=%.2f) lnk=%.2f tmpl=%.2f fold=%.2f]\n",
                 vfs.num_files, total_dirs, C.num_vmd_defs, h_folded, h_num_ifs, tmpl_nc, C.tmpl_pp_len,
                 dfa_ms, pre_ms, cls_ms, cm_ms, cg_ms, psc_ms, pgc_ms, pse_ms, pge_ms, lnk_ms, tmp_ms, fld_ms);
         fflush(stderr);
-        for (int i = 0; i < 8; i++) gpu_runtime::event_destroy(p0e[i]);
-        for (int i = 0; i < 5; i++) gpu_runtime::event_destroy(p0c[i]);
+        for (int i = 0; i < 8; i++) CUDA_CHECK(gpu_runtime::event_destroy(p0e[i]));
+        for (int i = 0; i < 5; i++) CUDA_CHECK(gpu_runtime::event_destroy(p0c[i]));
     }
 
     C.cached_vfs_data    = vfs.d_data;
@@ -12095,15 +12095,15 @@ inline void run_gpu_preprocessor(
 
     bool linux_hdrs = (vfs.num_force_inc > 0);
     bool heavy_hdrs = (vfs.num_files > 400 || linux_hdrs);
-    CUDA_CHECK(gpu_runtime::event_record(C.e0));
+    CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_record(C.e0)));
 
     bool tr = (getenv("GPUCC_TRACE") != nullptr);
     gpu_runtime::Event et0, et1, et2, et3;
-    if (tr) { gpu_runtime::event_create(&et0); gpu_runtime::event_create(&et1); gpu_runtime::event_create(&et2); gpu_runtime::event_create(&et3); }
+    if (tr) { CUDA_CHECK(gpu_runtime::event_create(&et0)); CUDA_CHECK(gpu_runtime::event_create(&et1)); CUDA_CHECK(gpu_runtime::event_create(&et2)); CUDA_CHECK(gpu_runtime::event_create(&et3)); }
 
     // Pass 0 (cached across all waves!)
     pp_ensure_vfs_pass0(vfs, heavy_hdrs, linux_hdrs);
-    if (tr) gpu_runtime::event_record(et0);
+    if (tr) CUDA_CHECK(gpu_runtime::event_record(et0));
 
     const uint32_t hash_cap_per_tu   = C.tmpl_hash_cap;
     const uint32_t max_macros_per_tu = linux_hdrs ? 49152u : 16384u;
@@ -12219,7 +12219,7 @@ inline void run_gpu_preprocessor(
             fprintf(stderr, "[TRACE-PP-P1-FB] h_num_fb=%u/%u first(fid=%u reason=%u dir=%u iffb_st=%u txt=\"%s\")\n",
                     h_num_fb, num_tus, fd[0], fd[1], fd[2], fd[3], dtxt);
         }
-        gpu_runtime::release(d_fb_diag);
+        CUDA_CHECK(gpu_runtime::release(d_fb_diag));
     }
     if (h_num_fb > 0) {
         k_pp_clone_template<<<h_num_fb, 256>>>(
@@ -12255,7 +12255,7 @@ inline void run_gpu_preprocessor(
         k_pp_save_pch_states<<<num_tus, 256>>>(d_states, dp_states, num_tus, once_words);
         C.num_pch_states = num_tus;
     }
-    if (tr) gpu_runtime::event_record(et1);
+    if (tr) CUDA_CHECK(gpu_runtime::event_record(et1));
 
     size_t tb = 0;
     CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tb, d_tu_ccnt, d_tu_coff, num_tus + 1));
@@ -12295,7 +12295,7 @@ inline void run_gpu_preprocessor(
         CUDA_CHECK(gpu_runtime::clear(d_tu_coff_f, 0, sizeof(uint32_t) * (num_tus + 1)));
         CUDA_CHECK(gpu_runtime::clear(d_tu_ccnt_f, 0, sizeof(uint32_t) * (num_tus + 1)));
     }
-    if (tr) gpu_runtime::event_record(et3);
+    if (tr) CUDA_CHECK(gpu_runtime::event_record(et3));
 
     std::vector<uint32_t> h_tu_coff(num_tus + 1);
     CUDA_CHECK(gpu_runtime::copy(h_tu_coff.data(), d_tu_coff_f, sizeof(uint32_t) * (num_tus + 1), gpu_runtime::device_to_host));
@@ -12352,13 +12352,13 @@ inline void run_gpu_preprocessor(
     uint32_t num_misses = 0;
     uint32_t tr_nh = 0, tr_nu = 0, tr_nd = 0, tr_nr = 0;
     gpu_runtime::Event et_fr = nullptr, et_exp1 = nullptr;
-    if (tr) { gpu_runtime::event_create(&et_fr); gpu_runtime::event_create(&et_exp1); }
+    if (tr) { CUDA_CHECK(gpu_runtime::event_create(&et_fr)); CUDA_CHECK(gpu_runtime::event_create(&et_exp1)); }
     char* d_stage_buf = (char*)C.stage_buf.ptr;
     if (num_tiles > 0) {
         k_pp_fast_resolve<<<wblocks, 128>>>(
             sh, hc, d_states, d_flat_chunks, d_tiles, num_tiles, d_cnts + 6,
             d_cout_len, d_stage_off, d_miss_cids, d_cnts + 7, tr ? (d_hcb + 2) : nullptr);
-        if (tr) gpu_runtime::event_record(et_fr);
+        if (tr) CUDA_CHECK(gpu_runtime::event_record(et_fr));
         CUDA_CHECK(gpu_runtime::copy(&num_misses, d_cnts + 7, sizeof(uint32_t), gpu_runtime::device_to_host));
         if (num_misses > 0) {
             uint64_t stage_cap = (uint64_t)num_misses * 8192ULL + (64ULL * 1024 * 1024);
@@ -12442,7 +12442,7 @@ inline void run_gpu_preprocessor(
                 bool two_stage_dup = (n_dup >= 2048u);
                 uint32_t n_extra1 = two_stage_dup ? 0u : n_dup;
                 launch_expand_tu_sorted(d_heavy, n_heavy, d_uniq, n_uniq, n_extra1 ? d_dup : nullptr, n_extra1, d_cnts + 10);
-                if (tr) gpu_runtime::event_record(et_exp1);
+                if (tr) CUDA_CHECK(gpu_runtime::event_record(et_exp1));
                 if (two_stage_dup) {
                     k_pp_recheck_dups<<<(n_dup + 127u) / 128u, 128u>>>(
                         sh, hc, d_states, d_flat_chunks, d_dup, n_dup,
@@ -12456,15 +12456,15 @@ inline void run_gpu_preprocessor(
                 }
             } else {
                 launch_expand_tu_sorted(nullptr, 0u, d_miss_cids, num_misses, nullptr, 0u, d_cnts + 10);
-                if (tr) gpu_runtime::event_record(et_exp1);
+                if (tr) CUDA_CHECK(gpu_runtime::event_record(et_exp1));
             }
         } else {
-            if (tr) gpu_runtime::event_record(et_exp1);
+            if (tr) CUDA_CHECK(gpu_runtime::event_record(et_exp1));
         }
     } else {
-        if (tr) { gpu_runtime::event_record(et_fr); gpu_runtime::event_record(et_exp1); }
+        if (tr) { CUDA_CHECK(gpu_runtime::event_record(et_fr)); CUDA_CHECK(gpu_runtime::event_record(et_exp1)); }
     }
-    if (tr) gpu_runtime::event_record(et2);
+    if (tr) CUDA_CHECK(gpu_runtime::event_record(et2));
 
     size_t tb2 = 0;
     CUDA_CHECK(gpu_scan::exclusive_sum(nullptr, tb2, d_cout_len, d_cout_off, total_chunks + 1));
@@ -12475,7 +12475,7 @@ inline void run_gpu_preprocessor(
     CUDA_CHECK(gpu_runtime::copy(&total_pp_bytes, d_cout_off + total_chunks, sizeof(uint32_t), gpu_runtime::device_to_host));
 
     if (total_pp_bytes + 64u > ts.src_cap) {
-        if (ts.d_src) gpu_runtime::release(ts.d_src);
+        if (ts.d_src) CUDA_CHECK(gpu_runtime::release(ts.d_src));
         ts.src_cap = total_pp_bytes + (total_pp_bytes >> 3) + 65536u;
         CUDA_CHECK(gpu_runtime::allocate(&ts.d_src, ts.src_cap));
     }
@@ -12489,21 +12489,21 @@ inline void run_gpu_preprocessor(
     }
     k_pp_fill_tu_offsets<<<(num_tus + 63) / 64, 64>>>(d_tu_coff, d_tu_ccnt, d_cout_off, num_tus, d_tus);
 
-    CUDA_CHECK(gpu_runtime::event_record(C.e1));
-    CUDA_CHECK(gpu_runtime::event_synchronize(C.e1));
+    CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_record(C.e1)));
+    CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_synchronize(C.e1)));
     float ms = 0;
-    CUDA_CHECK(gpu_runtime::event_elapsed(&ms, C.e0, C.e1));
+    CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_elapsed(&ms, C.e0, C.e1)));
     if (tr) {
         float m0 = 0, m1 = 0, m15 = 0, m2 = 0, m3 = 0, m2_fr = 0, m2_e1 = 0, m2_e2 = 0;
-        gpu_runtime::event_elapsed(&m0, C.e0, et0);
-        gpu_runtime::event_elapsed(&m1, et0, et1);
-        gpu_runtime::event_elapsed(&m15, et1, et3);
-        gpu_runtime::event_elapsed(&m2, et3, et2);
-        gpu_runtime::event_elapsed(&m2_fr, et3, et_fr);
-        gpu_runtime::event_elapsed(&m2_e1, et_fr, et_exp1);
-        gpu_runtime::event_elapsed(&m2_e2, et_exp1, et2);
-        gpu_runtime::event_elapsed(&m3, et2, C.e1);
-        gpu_runtime::event_destroy(et_fr); gpu_runtime::event_destroy(et_exp1);
+        CUDA_CHECK(gpu_runtime::event_elapsed(&m0, C.e0, et0));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&m1, et0, et1));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&m15, et1, et3));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&m2, et3, et2));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&m2_fr, et3, et_fr));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&m2_e1, et_fr, et_exp1));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&m2_e2, et_exp1, et2));
+        CUDA_CHECK(gpu_runtime::event_elapsed(&m3, et2, C.e1));
+        CUDA_CHECK(gpu_runtime::event_destroy(et_fr)); CUDA_CHECK(gpu_runtime::event_destroy(et_exp1));
         uint32_t hcs[16] = {};
         CUDA_CHECK(gpu_runtime::copy(hcs, d_hcb, sizeof(uint32_t) * 16, gpu_runtime::device_to_host));
         char slow_path[256] = "?";
@@ -12542,10 +12542,10 @@ inline void run_gpu_preprocessor(
             if (C.p1_hdr_bumps.ptr) CUDA_CHECK(gpu_runtime::copy(p1b, C.p1_hdr_bumps.ptr, sizeof(p1b), gpu_runtime::device_to_host));
             fprintf(stderr, "[TRACE-PP-P1] slow_tu=%uKclk@fid=%u[%s] (gap=%uKclk def=%uKclk inc=%uKclk if=%uKclk[dir=%u fb=%u fbKclk=%u maxFb=%uKclk:\"%s\"] dirs=%u gapB=%u chunks=%u p1hdr[hit=%u fill=%u acts=%u])\n",
                     p1[0], p1[1], p1_path, p1[2], p1[3], p1[4], p1[5], p1[9], p1[10], p1[11], p1[12], fb_txt, p1[6], p1[7], p1[8], p1b[2], p1b[3], p1b[0]);
-            gpu_runtime::release(d_p1_prof);
+            CUDA_CHECK(gpu_runtime::release(d_p1_prof));
         }
         fflush(stderr);
-        gpu_runtime::event_destroy(et0); gpu_runtime::event_destroy(et1); gpu_runtime::event_destroy(et2); gpu_runtime::event_destroy(et3);
+        CUDA_CHECK(gpu_runtime::event_destroy(et0)); CUDA_CHECK(gpu_runtime::event_destroy(et1)); CUDA_CHECK(gpu_runtime::event_destroy(et2)); CUDA_CHECK(gpu_runtime::event_destroy(et3));
     }
     out_ms = ms;
 }
@@ -12565,7 +12565,7 @@ inline void run_gpu_pp_refresh_pch_states(
 
     bool linux_hdrs = (vfs.num_force_inc > 0);
     bool heavy_hdrs = (vfs.num_files > 400 || linux_hdrs);
-    CUDA_CHECK(gpu_runtime::event_record(C.e0));
+    CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_record(C.e0)));
 
     pp_ensure_vfs_pass0(vfs, heavy_hdrs, linux_hdrs);
 
@@ -12659,9 +12659,9 @@ inline void run_gpu_pp_refresh_pch_states(
     k_pp_save_pch_states<<<num_pchs, 256>>>(d_states, dp_states, num_pchs, once_words);
     C.num_pch_states = num_pchs;
 
-    CUDA_CHECK(gpu_runtime::event_record(C.e1));
-    CUDA_CHECK(gpu_runtime::event_synchronize(C.e1));
+    CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_record(C.e1)));
+    CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_synchronize(C.e1)));
     float ms = 0;
-    CUDA_CHECK(gpu_runtime::event_elapsed(&ms, C.e0, C.e1));
+    CUDA_CHECK(CUDA_CHECK(gpu_runtime::event_elapsed(&ms, C.e0, C.e1)));
     out_ms = ms;
 }
