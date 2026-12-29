@@ -55,3 +55,7 @@ runtime-test:
 	$(MAKE) -f tests/gpu-runtime.mk runtime-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
 kernel-test:
 	$(MAKE) -f tests/brace-kernel.mk kernel-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))
+
+.PHONY: runtime-extended-test
+runtime-extended-test:
+	$(MAKE) -f tests/gpu-runtime.mk runtime-extended-test BACKEND=$(BACKEND) GPU_ARCH=$(if $(filter hip,$(BACKEND)),$(if $(filter command line,$(origin GPU_ARCH)),$(GPU_ARCH),gfx900),$(GPU_ARCH))

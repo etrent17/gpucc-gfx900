@@ -17,3 +17,9 @@ runtime-test: build/runtime-test-$(BACKEND)-$(GPU_ARCH)
 build/runtime-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_runtime_test.cu src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@
+
+.PHONY: runtime-extended-test
+runtime-extended-test: build/runtime-extended-test-$(BACKEND)-$(GPU_ARCH)
+build/runtime-extended-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_runtime_extended_test.cu src/gpu_runtime.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O2 -std=c++17 $< -o $@
