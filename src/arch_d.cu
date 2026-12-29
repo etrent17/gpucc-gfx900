@@ -4027,7 +4027,8 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t use_cas_claim = 0u,
     ParseTraceRec* __restrict__ d_trace = nullptr,
     uint32_t debug_jid = UINT32_MAX,
-    uint32_t debug_sched = 0u)
+    uint32_t debug_sched = 0u,
+    uint32_t debug_no_owner = 0u)
 {
     uint32_t lane = threadIdx.x & 31u;
     uint32_t w_in_blk = threadIdx.x >> 5;
@@ -4235,7 +4236,10 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     smid &= 127u;
 
     uint32_t* d_sm_owner = d_sm_heavy ? (d_sm_heavy + 132) : nullptr;
-    bool is_sm_primary = (!d_sm_owner) ? true : (atomicCAS(&d_sm_owner[smid], 0u, 1u) == 0u);
+    bool is_sm_primary = debug_no_owner ? true
+                                        : ((!d_sm_owner) ? true : (atomicCAS(&d_sm_owner[smid], 0u, 1u) == 0u));
+    if (debug_sched) printf("[PARSE-SCHED] smid=%u primary=%u owner_bypass=%u\\n",
+                            smid, (unsigned)is_sm_primary, debug_no_owner);
     const uint32_t total_top = n_par_funcs + n_solo_total;
     const uint32_t drain_lim = (n_solo_cap > 0u && solo_drain_lim < n_solo_total) ? solo_drain_lim : ((n_solo_cap > 0u) ? n_solo_total : 0u);
 
@@ -6027,7 +6031,8 @@ void gpu_run_backend_arch_d(
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
                     d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
-                    (single_worker && getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u);
+                    (single_worker && getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
+                    (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u);
             } else {
                 k_arch_d_parse_to_ir<false, false><<<grid_n, bdim>>>(
                     ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
@@ -6036,7 +6041,8 @@ void gpu_run_backend_arch_d(
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
                     d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
-                    (single_worker && getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u);
+                    (single_worker && getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
+                    (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u);
             }
             if (debug_parse) {
                 GPU_CHECK(gpu_runtime::last_error());
