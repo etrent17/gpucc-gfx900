@@ -1,3 +1,5 @@
+#include "../src/gpu_arch_d_primitives.cuh"
+#include "../src/gpu_arch_d_hip_compat.cuh"
 #include "../src/gpu_x86_enc.cuh"
 #include "../src/gpu_types.cuh"
 #include "../src/gpu_decl_pass.cuh"
