@@ -90,6 +90,17 @@ __global__ __launch_bounds__(32, 7) void k_arch_d_decl_pass(
 }
 
 
+// Matches the production trace record ABI; tracing is disabled in this fixture.
+struct ParseTraceRec {
+    uint32_t max_kclk;
+    uint32_t tu_id;
+    uint32_t tok_len;
+    uint32_t ir_len;
+    uint32_t sym_id;
+    uint32_t pad;
+    FuncProf prof;
+};
+
 template <bool ENABLE_ASM, bool KERNEL_MODEL>
 __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     TokenStreamSoA ts,
