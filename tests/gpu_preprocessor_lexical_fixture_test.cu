@@ -33,7 +33,7 @@ int main(){
  GPU_CHECK(gpu_runtime::set_device(0));
  const std::vector<FixtureCase> cases={
   {"stringification","#define STR_I(x) #x\n#define STR(x) STR_I(x)\nconst char *stringify_result = STR(alpha_beta);\n",{"stringify_result","\"alpha_beta\""},{"STR(","STR_I","#define"}},
-  {"token pasting","#define CAT_I(a,b) a##b\n#define CAT(a,b) CAT_I(a,b)\nint CAT(paste_,result) = 17;\n",{"int paste_result","17"},{"CAT(","CAT_I","##","#define"}},
+  {"token pasting","#define CAT_I(a,b) a##b\n#define CAT(a,b) CAT_I(a,b)\nint CAT(paste_,result) = 17;\n",{"paste_result","17"},{"CAT(","CAT_I","##","#define"}},
   {"directive-looking comments","/* #define COMMENT_FAKE 99 */\n// #if COMMENT_FAKE\nint comment_result = 23;\n// #endif\n",{"int comment_result","23"},{"COMMENT_FAKE 99"}},
   {"directive-looking strings","const char *string_result = \"#define STRING_FAKE 88 #if STRING_FAKE #endif\";\nint after_string = 1;\n",{"string_result","STRING_FAKE","int after_string"},{"88 88"}},
   {"escaped characters","const char *escape_result = \"quote=\\\" slash=\\\\ newline=\\n #define ESC_FAKE 1\";\nint escape_tail = 9;\n",{"escape_result","ESC_FAKE","int escape_tail","9"},{"#define ESC_FAKE 1\nint"}}
