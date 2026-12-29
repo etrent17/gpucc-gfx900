@@ -625,7 +625,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     uint8_t* h_pinned[2] = {nullptr, nullptr};
     size_t   h_pinned_cap = 0;
     bool     h_pinned_is_mmap = false;
-    bool     h_pinned_registered = false;
+    bool     h_pinned_registered[2] = {false, false};
     std::thread bg_pin_thr;
     bool bg_pin_started = false;
     std::thread bg_reg_thr;
@@ -664,12 +664,12 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
         launch_bg_pin();
         bg_reg_started = true;
         int n_slots = (num_waves > 1) ? 2 : 1;
-        bg_reg_thr = std::thread([&]() {
+        bg_reg_thr = std::thread([&, n_slots]() {
             if (bg_pin_thr.joinable()) bg_pin_thr.join();
             for (int s = 0; s < n_slots; s++) {
                 if (h_pinned[s]) {
                     if (hipHostRegister(h_pinned[s], h_pinned_cap, hipHostRegisterDefault) == hipSuccess) {
-                        h_pinned_registered = true;
+                        h_pinned_registered[s] = true;
                     }
                 }
             }
@@ -969,16 +969,16 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     }
 
     join_bg_pin();
-    if (local_ts.d_src) hipFree(local_ts.d_src);
+    if (local_ts.d_src) CUDA_CHECK(hipFree(local_ts.d_src));
     if (local_ts.d_kind) {
-        hipFree(local_ts.d_kind); hipFree(local_ts.d_off); hipFree(local_ts.d_len); hipFree(local_ts.d_val);
-        hipFree(local_ts.d_flags); hipFree(local_ts.d_match); hipFree(local_ts.d_depth); hipFree(local_ts.d_line);
+        CUDA_CHECK(hipFree(local_ts.d_kind)); CUDA_CHECK(hipFree(local_ts.d_off)); CUDA_CHECK(hipFree(local_ts.d_len)); CUDA_CHECK(hipFree(local_ts.d_val));
+        CUDA_CHECK(hipFree(local_ts.d_flags)); CUDA_CHECK(hipFree(local_ts.d_match)); CUDA_CHECK(hipFree(local_ts.d_depth)); CUDA_CHECK(hipFree(local_ts.d_line));
     }
-    if (d_tu_pch_id) hipFree(d_tu_pch_id);
+    if (d_tu_pch_id) CUDA_CHECK(hipFree(d_tu_pch_id));
     gpu_release_multi_pch(local_pch_ctx);
-    hipFree(d_tus);
-    if (h_pinned[0]) { if (h_pinned_registered) hipHostUnregister(h_pinned[0]); if (h_pinned_is_mmap) ::munmap(h_pinned[0], h_pinned_cap); else hipHostFree(h_pinned[0]); }
-    if (h_pinned[1]) { if (h_pinned_registered) hipHostUnregister(h_pinned[1]); if (h_pinned_is_mmap) ::munmap(h_pinned[1], h_pinned_cap); else hipHostFree(h_pinned[1]); }
+    CUDA_CHECK(hipFree(d_tus));
+    if (h_pinned[0]) { if (h_pinned_registered[0]) CUDA_CHECK(hipHostUnregister(h_pinned[0])); if (h_pinned_is_mmap) ::munmap(h_pinned[0], h_pinned_cap); else CUDA_CHECK(hipHostFree(h_pinned[0])); }
+    if (h_pinned[1]) { if (h_pinned_registered[1]) CUDA_CHECK(hipHostUnregister(h_pinned[1])); if (h_pinned_is_mmap) ::munmap(h_pinned[1], h_pinned_cap); else CUDA_CHECK(hipHostFree(h_pinned[1])); }
     gpu_arch_d_release_pool();
     gpu_frontend_release_cache();
     HostVfsBuilder::free_gpu(vfs);
