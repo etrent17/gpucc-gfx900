@@ -5984,6 +5984,7 @@ void gpu_run_backend_arch_d(
             int v = atoi(sd_env);
             if (v >= 0 && v <= (int)SOLO_MAX_ITEMS) solo_drain_cap = (uint32_t)v;
         }
+        const bool disable_solo_queue = getenv("GPUCC_PARSE_DISABLE_SOLO_QUEUE") != nullptr;
         uint32_t drain_lim = (n_solo_total < solo_drain_cap) ? n_solo_total : solo_drain_cap;
         uint32_t skel_need = (n_par_funcs > 0u) ? ((n_par_funcs < (max_solo_sms >> 2)) ? n_par_funcs : (max_solo_sms >> 2)) : 0u;
         if (skel_need == 0u && n_par_funcs > 0u) skel_need = 1u;
@@ -6014,7 +6015,7 @@ void gpu_run_backend_arch_d(
                     d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
                     sm_cnt, d_sm_heavy, d_heavy_armed, phase,
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
-                    d_job_par_id, d_solo_ids, n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
+                    d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr);
             } else {
                 k_arch_d_parse_to_ir<false, false><<<grid_n, bdim>>>(
@@ -6022,7 +6023,7 @@ void gpu_run_backend_arch_d(
                     d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
                     sm_cnt, d_sm_heavy, d_heavy_armed, phase,
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
-                    d_job_par_id, d_solo_ids, n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
+                    d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr);
             }
             if (debug_parse) {
