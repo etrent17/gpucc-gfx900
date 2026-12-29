@@ -5966,7 +5966,7 @@ void gpu_run_backend_arch_d(
                         P.scratches.cap, (size_t)grid_n * ((bdim + 31u) / 32u) * p_lpw * sizeof(FuncScratch),
                         p_lpw, cas_cl, n_solo_total, n_solo_cap, drain_lim, n_fb, IR_ARENA_CAP, (unsigned)enable_dual_lean);
                 fflush(stderr);
-                CUDA_CHECK(cudaDeviceSynchronize());
+                GPU_CHECK(gpu_runtime::synchronize());
                 fprintf(stderr, "[PARSE-DEBUG] pre-launch synchronization passed\n");
                 fflush(stderr);
             }
@@ -5988,10 +5988,10 @@ void gpu_run_backend_arch_d(
                     d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr);
             }
             if (debug_parse) {
-                CUDA_CHECK(cudaGetLastError());
+                GPU_CHECK(gpu_runtime::last_error());
                 fprintf(stderr, "[PARSE-DEBUG] launch accepted; synchronizing\n");
                 fflush(stderr);
-                CUDA_CHECK(cudaDeviceSynchronize());
+                GPU_CHECK(gpu_runtime::synchronize());
                 fprintf(stderr, "[PARSE-DEBUG] parser synchronization passed\n");
                 fflush(stderr);
             }
