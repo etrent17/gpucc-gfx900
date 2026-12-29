@@ -4852,7 +4852,7 @@ struct DevBuf {
         return (T*)ptr;
     }
     void release() {
-        if (ptr) { cudaFree(ptr); ptr = nullptr; cap = 0; }
+        if (ptr) { CUDA_CHECK(cudaFree(ptr)); ptr = nullptr; cap = 0; }
     }
 };
 
@@ -4878,9 +4878,11 @@ struct ArchDPool {
     void init_events() {
         if (!ev0) {
             CUDA_CHECK(cudaEventCreate(&ev0));
+#ifndef GPUCC_USE_HIP
             cudaFuncSetAttribute((const void*)k_arch_d_decl_pass, cudaFuncAttributePreferredSharedMemoryCarveout, 50);
             cudaFuncSetAttribute((const void*)k_arch_d_decl_deferred_inits, cudaFuncAttributePreferredSharedMemoryCarveout, 50);
             cudaFuncSetAttribute((const void*)k_arch_d_decl_deferred_structs_fast, cudaFuncAttributePreferredSharedMemoryCarveout, 50);
+#endif
             gpu_prefer_max_l1(k_arch_d_decl_deferred_structs);
             gpu_prefer_max_l1(k_arch_d_decl_deferred_structs_slow);
             gpu_prefer_max_l1(k_classify_const_eval);
@@ -4918,8 +4920,8 @@ struct ArchDPool {
         icf_ht.release(); icf_keys.release(); icf_canon.release();
         icf_has_dup.release(); icf_ok.release(); icf_fb.release(); icf_stats.release();
         lean_buf.release(); lean_stats.release();
-        if (ev0) { cudaEventDestroy(ev0); ev0 = nullptr; }
-        if (ev1) { cudaEventDestroy(ev1); ev1 = nullptr; }
+        if (ev0) { CUDA_CHECK(cudaEventDestroy(ev0)); ev0 = nullptr; }
+        if (ev1) { CUDA_CHECK(cudaEventDestroy(ev1)); ev1 = nullptr; }
     }
 };
 
