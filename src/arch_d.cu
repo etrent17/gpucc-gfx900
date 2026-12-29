@@ -4031,7 +4031,8 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t debug_no_owner = 0u,
     uint32_t debug_serialize_funcs = 0u,
     uint32_t debug_serialize_bulk = 0u,
-    uint32_t debug_bulk_limit = UINT32_MAX)
+    uint32_t debug_bulk_limit = UINT32_MAX,
+    uint32_t debug_bulk_worker = UINT32_MAX)
 {
     uint32_t lane = threadIdx.x & 31u;
     uint32_t w_in_blk = threadIdx.x >> 5;
@@ -4342,6 +4343,10 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
             }
         }
         // 4. Bulk functions!
+        if (debug_bulk_worker != UINT32_MAX && wid != debug_bulk_worker) {
+            if (debug_sched) printf("[PARSE-SCHED] bulk-worker-idle wid=%u selected=%u\\n", wid, debug_bulk_worker);
+            break;
+        }
         uint32_t* bulk_lock = (debug_serialize_bulk && d_sm_heavy) ? (d_sm_heavy + 261u) : nullptr;
         if (bulk_lock) {
             while (atomicCAS(bulk_lock, 0u, 1u) != 0u) __nanosleep(256u);
@@ -6048,6 +6053,11 @@ void gpu_run_backend_arch_d(
         if (const char* bl_env = getenv("GPUCC_PARSE_BULK_LIMIT")) {
             int v = atoi(bl_env);
             if (v >= 0) debug_bulk_limit = (uint32_t)v;
+        }
+        uint32_t debug_bulk_worker = UINT32_MAX;
+        if (const char* bw_env = getenv("GPUCC_PARSE_BULK_WORKER")) {
+            int v = atoi(bw_env);
+            if (v >= 0) debug_bulk_worker = (uint32_t)v;
         }
         auto launch_parse = [&](uint32_t grid_n, uint32_t bdim, uint32_t phase, const uint32_t* fb_ptr, uint32_t n_fb) {
             if (grid_n == 0) return;
