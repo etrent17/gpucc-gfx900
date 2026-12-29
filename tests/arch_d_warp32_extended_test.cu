@@ -19,8 +19,10 @@ __global__ void k_extended(uint32_t* out) {
     const uint32_t down = __shfl_down_sync(0xFFFFFFFFu, v, 1);
     const uint32_t xor1 = __shfl_xor_sync(0xFFFFFFFFu, v, 1);
     uint32_t sum = sub + 1u;
-    for (int offset = 16; offset > 0; offset >>= 1)
-        sum += __shfl_down_sync(0xFFFFFFFFu, sum, offset);
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        const uint32_t other = __shfl_down_sync(0xFFFFFFFFu, sum, offset);
+        if (sub + static_cast<unsigned>(offset) < 32u) sum += other;
+    }
     const uint32_t vals[10] = {ballot, any, all, not_all, sh0, sh31, up, down, xor1, sum};
     for (unsigned i = 0; i < 10; ++i) out[lane * 10u + i] = vals[i];
 }
