@@ -614,15 +614,22 @@ int main() {
             GPU_CHECK(rt::clear(irb,0,sizeof(uint32_t)));
             GPU_CHECK(rt::clear(sched,0,sizeof(uint32_t)*64));
             GPU_CHECK(rt::clear(static_cnt,0,sizeof(uint32_t)));
-            const uint32_t fallback_ids[2]={0,1};
-            GPU_CHECK(rt::copy(fallback,fallback_ids,sizeof(fallback_ids),rt::host_to_device));
+            // Diagnostic: serialize the two parser jobs to isolate per-function
+            // parsing from cross-warp execution and scratch interactions.
             TokenStreamSoA empty_pch{};
-            hipLaunchKernelGGL((k_arch_d_parse_to_ir<false,false>),dim3(1),dim3(64),0,0,
-                ts,empty_pch,denv,jobs,nullptr,2,nullptr,fs,
-                ir,irb,8192,meta,1,nullptr,nullptr,2u,
-                nullptr,0,nullptr,0,nullptr,nullptr,1,0,0,
-                fallback,2,sched,statics,static_cnt);
-            GPU_CHECK(rt::last_error()); GPU_CHECK(rt::synchronize());
+            for (uint32_t jid=0; jid<2; ++jid) {
+                GPU_CHECK(rt::clear(sched,0,sizeof(uint32_t)*64));
+                GPU_CHECK(rt::copy(fallback,&jid,sizeof(jid),rt::host_to_device));
+                std::printf("TRACE: parsing job %u\\n",jid);
+                std::fflush(stdout);
+                hipLaunchKernelGGL((k_arch_d_parse_to_ir<false,false>),dim3(1),dim3(64),0,0,
+                    ts,empty_pch,denv,jobs,nullptr,2,nullptr,fs,
+                    ir,irb,8192,meta,1,nullptr,nullptr,2u,
+                    nullptr,0,nullptr,0,nullptr,nullptr,1,0,0,
+                    fallback,1,sched,statics,static_cnt);
+                GPU_CHECK(rt::last_error());
+                GPU_CHECK(rt::synchronize());
+            }
             IrFuncMeta ims[2]{};
             GPU_CHECK(rt::copy(ims,meta,sizeof(ims),rt::device_to_host));
             GPU_CHECK(rt::copy(host_jobs,jobs,sizeof(host_jobs),rt::device_to_host));
