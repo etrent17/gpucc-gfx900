@@ -52,11 +52,44 @@ int main() {
             std::vector<uint8_t> kinds(n);
             std::vector<uint32_t> offs(n), lens(n), matches(n);
             std::vector<int32_t> depths(n);
+            std::vector<uint64_t> values(n);
+            std::vector<uint16_t> flags(n);
             GPU_CHECK(rt::copy(kinds.data(), ts.d_kind, n, rt::device_to_host));
             GPU_CHECK(rt::copy(offs.data(), ts.d_off, n*sizeof(uint32_t), rt::device_to_host));
             GPU_CHECK(rt::copy(lens.data(), ts.d_len, n*sizeof(uint32_t), rt::device_to_host));
             GPU_CHECK(rt::copy(matches.data(), ts.d_match, n*sizeof(uint32_t), rt::device_to_host));
             GPU_CHECK(rt::copy(depths.data(), ts.d_depth, n*sizeof(int32_t), rt::device_to_host));
+            GPU_CHECK(rt::copy(values.data(), ts.d_val, n*sizeof(uint64_t), rt::device_to_host));
+            GPU_CHECK(rt::copy(flags.data(), ts.d_flags, n*sizeof(uint16_t), rt::device_to_host));
+            const std::vector<std::pair<TokKind, std::string>> expected_tokens = {
+                {TK_INT_KW,"int"}, {TK_IDENT,"answer"}, {TK_LPAREN,"("},
+                {TK_VOID_KW,"void"}, {TK_RPAREN,")"}, {TK_LBRACE,"{"},
+                {TK_INT_KW,"int"}, {TK_IDENT,"x"}, {TK_ASSIGN,"="},
+                {TK_INT,"42"}, {TK_SEMI,";"}, {TK_LBRACE,"{"},
+                {TK_IDENT,"x"}, {TK_ASSIGN,"="}, {TK_IDENT,"x"},
+                {TK_PLUS,"+"}, {TK_INT,"1"}, {TK_SEMI,";"},
+                {TK_RBRACE,"}"}, {TK_RETURN,"return"}, {TK_IDENT,"x"},
+                {TK_SEMI,";"}, {TK_RBRACE,"}"}, {TK_EOF,""}
+            };
+            if (n != expected_tokens.size()) {
+                std::fprintf(stderr,"FAIL: token count got=%u expected=%zu\n",n,expected_tokens.size());
+                ok=false;
+            }
+            for (size_t i=0; i<n && i<expected_tokens.size(); ++i) {
+                const bool in_tu = offs[i]>=tu.pp_off &&
+                    uint64_t(offs[i])+lens[i]<=uint64_t(tu.pp_off)+tu.pp_len;
+                const std::string spelling = in_tu && kinds[i]!=TK_EOF ?
+                    std::string(src.data()+offs[i], lens[i]) : std::string();
+                const bool value_ok = kinds[i]!=TK_INT ||
+                    values[i]==(spelling=="42" ? 42u : 1u);
+                if (!in_tu || kinds[i]!=(uint8_t)expected_tokens[i].first ||
+                    spelling!=expected_tokens[i].second || flags[i]!=0 || !value_ok) {
+                    std::fprintf(stderr,"FAIL: token %zu kind=%u spelling='%s' flags=%u value=%llu\n",
+                        i,(unsigned)kinds[i],spelling.c_str(),(unsigned)flags[i],
+                        (unsigned long long)values[i]);
+                    ok=false;
+                }
+            }
             std::vector<uint32_t> expected(n, UINT32_MAX), stack;
             int32_t depth=0;
             unsigned braces=0, literals=0;
