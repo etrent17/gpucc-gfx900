@@ -5342,7 +5342,9 @@ void gpu_run_backend_arch_d(
     {
         static bool s_carveout_set = false;
         if (!s_carveout_set) {
+#ifndef GPUCC_USE_HIP
             cudaFuncSetAttribute((const void*)k_arch_d_decl_deferred_structs_fast, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+#endif
             s_carveout_set = true;
         }
     }
@@ -5465,8 +5467,8 @@ void gpu_run_backend_arch_d(
                     it[0], it[1], iname, it[3], it[4] >> 8, it[4] & 0xFFu, it[5] >> 8, it[5] & 0xFFu, it[6]);
         }
         fflush(stderr);
-        cudaEventDestroy(de_cl); cudaEventDestroy(de_pre); cudaEventDestroy(de_3a); cudaEventDestroy(de_3sf); cudaEventDestroy(de_3ss);
-        cudaEventDestroy(de_3s); cudaEventDestroy(de_3f); cudaEventDestroy(de_3i);
+        CUDA_CHECK(cudaEventDestroy(de_cl)); CUDA_CHECK(cudaEventDestroy(de_pre)); CUDA_CHECK(cudaEventDestroy(de_3a)); CUDA_CHECK(cudaEventDestroy(de_3sf)); CUDA_CHECK(cudaEventDestroy(de_3ss));
+        CUDA_CHECK(cudaEventDestroy(de_3s)); CUDA_CHECK(cudaEventDestroy(de_3f)); CUDA_CHECK(cudaEventDestroy(de_3i));
     }
 
     uint32_t raw_total = total_funcs;
@@ -5480,9 +5482,9 @@ void gpu_run_backend_arch_d(
 
     cudaEvent_t se_0, se_1, se_2, se_2f, se_3, se_4, se_5, se_6, se_c1, se_c2;
     if (tr) {
-        cudaEventCreate(&se_0); cudaEventCreate(&se_1); cudaEventCreate(&se_2); cudaEventCreate(&se_2f);
-        cudaEventCreate(&se_3); cudaEventCreate(&se_4); cudaEventCreate(&se_5);
-        cudaEventCreate(&se_6); cudaEventCreate(&se_c1); cudaEventCreate(&se_c2);
+        CUDA_CHECK(cudaEventCreate(&se_0)); CUDA_CHECK(cudaEventCreate(&se_1)); CUDA_CHECK(cudaEventCreate(&se_2)); CUDA_CHECK(cudaEventCreate(&se_2f));
+        CUDA_CHECK(cudaEventCreate(&se_3)); CUDA_CHECK(cudaEventCreate(&se_4)); CUDA_CHECK(cudaEventCreate(&se_5));
+        CUDA_CHECK(cudaEventCreate(&se_6)); CUDA_CHECK(cudaEventCreate(&se_c1)); CUDA_CHECK(cudaEventCreate(&se_c2));
     }
     int bfs_iters = 0;
     uint32_t bfs_alive = 0;
@@ -5664,12 +5666,12 @@ void gpu_run_backend_arch_d(
     prof.gpu_func_sort_ms = fms;
     if (tr) {
         float m1=0, m2=0, m2f=0, m3=0, m4=0, m5=0, m6=0, mc1=0, mc2=0, mc3=0;
-        cudaEventElapsedTime(&m1, se_0, se_1); cudaEventElapsedTime(&m2, se_1, se_2);
-        cudaEventElapsedTime(&m2f, se_2, se_2f);
-        cudaEventElapsedTime(&m3, se_2f, se_3); cudaEventElapsedTime(&m4, se_3, se_4);
-        cudaEventElapsedTime(&m5, se_4, se_5); cudaEventElapsedTime(&m6, se_5, se_6);
-        cudaEventElapsedTime(&mc1, se_2f, se_c1); cudaEventElapsedTime(&mc2, se_c1, se_c2);
-        cudaEventElapsedTime(&mc3, se_c2, se_3);
+        CUDA_CHECK(cudaEventElapsedTime(&m1, se_0, se_1)); CUDA_CHECK(cudaEventElapsedTime(&m2, se_1, se_2));
+        CUDA_CHECK(cudaEventElapsedTime(&m2f, se_2, se_2f));
+        CUDA_CHECK(cudaEventElapsedTime(&m3, se_2f, se_3)); CUDA_CHECK(cudaEventElapsedTime(&m4, se_3, se_4));
+        CUDA_CHECK(cudaEventElapsedTime(&m5, se_4, se_5)); CUDA_CHECK(cudaEventElapsedTime(&m6, se_5, se_6));
+        CUDA_CHECK(cudaEventElapsedTime(&mc1, se_2f, se_c1)); CUDA_CHECK(cudaEventElapsedTime(&mc2, se_c1, se_c2));
+        CUDA_CHECK(cudaEventElapsedTime(&mc3, se_c2, se_3));
         uint32_t st[4] = {};
         CUDA_CHECK(cudaMemcpy(st, d_bumps + 11, sizeof(uint32_t) * 4, cudaMemcpyDeviceToHost));
         char sfn[96] = "-";
@@ -5686,9 +5688,9 @@ void gpu_run_backend_arch_d(
         fprintf(stderr, "[TRACE] Sort done (%.2fms [comp+seed=%.2f bfs=%.2f(it=%d,vis=%u) lazy3Bf=%.2f(n=%u/%u) cls=%.2f(f=%.2f ev=%.2f i4=%.2f c0=%u fnd=%u slow=%uKclk@tu=%u:%s(t=%u)) prune=%.2f compLive=%.2f rsort=%.2f] raw=%u live=%u)\n",
                 fms, m1, m2, bfs_iters, bfs_alive, m2f, n_live_def, h_n_def_pre, m3, mc1, mc2, mc3, n_const_cands, n_const_found, st[0], st[1], sfn, st[3], m4, m5, m6, raw_total, total_funcs);
         fflush(stderr);
-        cudaEventDestroy(se_0); cudaEventDestroy(se_1); cudaEventDestroy(se_2); cudaEventDestroy(se_2f);
-        cudaEventDestroy(se_3); cudaEventDestroy(se_4); cudaEventDestroy(se_5);
-        cudaEventDestroy(se_6); cudaEventDestroy(se_c1); cudaEventDestroy(se_c2);
+        CUDA_CHECK(cudaEventDestroy(se_0)); CUDA_CHECK(cudaEventDestroy(se_1)); CUDA_CHECK(cudaEventDestroy(se_2)); CUDA_CHECK(cudaEventDestroy(se_2f));
+        CUDA_CHECK(cudaEventDestroy(se_3)); CUDA_CHECK(cudaEventDestroy(se_4)); CUDA_CHECK(cudaEventDestroy(se_5));
+        CUDA_CHECK(cudaEventDestroy(se_6)); CUDA_CHECK(cudaEventDestroy(se_c1)); CUDA_CHECK(cudaEventDestroy(se_c2));
     }
 
     // Clear sym_hash_ro right before ParseIR (Sort/ConstEval benefited from L1-cached read-only sym_hash!)
