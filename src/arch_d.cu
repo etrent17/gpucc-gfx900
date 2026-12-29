@@ -5326,6 +5326,16 @@ void gpu_run_backend_arch_d(
             ts, d_tus, d_giant_tus, n_giant, d_pre_items, d_pre_cnts);
     }
     if (tr) CUDA_CHECK(cudaEventRecord(de_pre));
+#ifdef GPUCC_USE_HIP
+    // Distinguish earlier asynchronous setup/front-end faults from the
+    // declaration kernel itself. Diagnostic only; remove after isolation.
+    fprintf(stderr, "[HIP-TRACE] pre-declaration synchronization start\\n"); fflush(stderr);
+    CUDA_CHECK(hipGetLastError());
+    CUDA_CHECK(hipDeviceSynchronize());
+    fprintf(stderr, "[HIP-TRACE] pre-declaration synchronization passed tus=%u workers=%u tokens=%u\\n",
+            num_tus, decl_workers, ts.total_tokens);
+    fflush(stderr);
+#endif
     k_arch_d_decl_pass<<<decl_workers, 32>>>(
         ts, d_tus, d_tu_order, num_tus, d_bumps + 8, d_envs, d_raw_jobs, MAX_JOBS_TU,
         d_fcnt, d_decl_scratches, d_deferred, d_bumps + 9, max_deferred,
