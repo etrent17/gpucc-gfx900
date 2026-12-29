@@ -617,7 +617,8 @@ int main() {
             // Diagnostic: serialize the two parser jobs to isolate per-function
             // parsing from cross-warp execution and scratch interactions.
             TokenStreamSoA empty_pch{};
-            for (uint32_t jid=0; jid<2; ++jid) {
+            for (uint32_t pass=0; pass<2; ++pass) {
+                const uint32_t jid = 1u - pass;
                 GPU_CHECK(rt::clear(sched,0,sizeof(uint32_t)*64));
                 GPU_CHECK(rt::copy(fallback,&jid,sizeof(jid),rt::host_to_device));
                 std::printf("TRACE: parsing job %u\\n",jid);
