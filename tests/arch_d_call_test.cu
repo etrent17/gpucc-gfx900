@@ -490,7 +490,7 @@ int main() {
     {
         std::ofstream f(path);
         if (!f) { std::fprintf(stderr, "FAIL: cannot write fixture\n"); return 4; }
-        f << "int helper(void) { return 40; }\nint answer(void) { return 42; }\n";
+        f << "int helper(void) { return 40; }\nint answer(void) { return helper(); }\n";
     }
     HostVfsBuilder builder;
     GpuVfs vfs{};
@@ -512,7 +512,7 @@ int main() {
         GPU_CHECK(rt::copy(src.data(), ts.d_src, src.size(), rt::device_to_host));
         std::string pp_text(src.data()+tu.pp_off, tu.pp_len);
         ok = pp_text.back() == '\0' &&
-             pp_text.find("int answer(void) { return 42; }") != std::string::npos;
+             pp_text.find("return helper();") != std::string::npos;
     }
     if (!ok) {
         std::fprintf(stderr, "FAIL: preprocess err=%d off=%u len=%u size=%u\n",
