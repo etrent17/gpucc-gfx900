@@ -2108,7 +2108,7 @@ __device__ __noinline__ void pp_expand_buffer(
                             if (need_a < 8u) need_a = 8u;
                             if (need_a > PP_MAX_PARAMS + 2u) need_a = PP_MAX_PARAMS + 2u;
                             uint32_t* arg_arr = (uint32_t*)scr.alloc(need_a * 2u * sizeof(uint32_t), acap);
-                            int max_args = (int)(acap / (2u * sizeof(uint32_t));
+                            int max_args = (int)(acap / (2u * sizeof(uint32_t)));
                             if (max_args > (int)(PP_MAX_PARAMS + 1)) max_args = (int)(PP_MAX_PARAMS + 1);
                             arg_off = arg_arr;
                             arg_len = arg_arr + max_args;
@@ -2869,7 +2869,7 @@ __device__ __noinline__ bool pp_iter_try_trail_hop_ni(PpExpCtx& ctx, PpIterFrame
     if (need_a < 8u) need_a = 8u;
     if (need_a > PP_MAX_PARAMS + 2u) need_a = PP_MAX_PARAMS + 2u;
     uint32_t* caa = (uint32_t*)scr.alloc(need_a * 2u * sizeof(uint32_t), cac);
-    int cma = (int)(cac / (2u * sizeof(uint32_t));
+    int cma = (int)(cac / (2u * sizeof(uint32_t)));
     if (cma > (int)(PP_MAX_PARAMS + 1)) cma = (int)(PP_MAX_PARAMS + 1);
     uint32_t calines = 0;
     int cna = (cma > 0) ? pp_collect_func_args(pf.in, pf.in_len, ck, tm, caa, caa + cma, cma, calines) : 0;
@@ -3113,7 +3113,7 @@ __device__ __noinline__ bool pp_iter_dispatch_func_ni(
         if (need_a < 8u) need_a = 8u;
         if (need_a > PP_MAX_PARAMS + 2u) need_a = PP_MAX_PARAMS + 2u;
         uint32_t* arg_arr = (uint32_t*)scr.alloc(need_a * 2u * sizeof(uint32_t), acap);
-        int max_args = (int)(acap / (2u * sizeof(uint32_t));
+        int max_args = (int)(acap / (2u * sizeof(uint32_t)));
         if (max_args > (int)(PP_MAX_PARAMS + 1)) max_args = (int)(PP_MAX_PARAMS + 1);
         arg_off = arg_arr;
         arg_len = arg_arr + max_args;
@@ -4215,7 +4215,7 @@ struct PpIfParser {
                 if (ml > 0) {
                     is_def = (bloom_test(st->bloom, PP_BLOOM_MASK, mh) &&
                               pp_find_macro_epoch(*st, *sh, s + ms, ml, mh, st->epoch) >= 0) ||
-                             (ml == 8 && (dev_streq_cstr(s + ms, 8, "__LINE__") || dev_streq_cstr(s + ms, 8, "__FILE__"));
+                             (ml == 8 && (dev_streq_cstr(s + ms, 8, "__LINE__") || dev_streq_cstr(s + ms, 8, "__FILE__")));
                 }
                 return {is_def ? 1 : 0, false};
             }
@@ -4702,7 +4702,7 @@ __device__ __noinline__ bool pp_eval_if_iterative(
                     bool is_def = false;
                     if (dead_depth == 0 && ml > 0) {
                         is_def = (pp_if_lookup_active(st, sh, s + ms, ml, mh) >= 0) ||
-                                 (ml == 8 && (dev_streq_cstr(s + ms, 8, "__LINE__") || dev_streq_cstr(s + ms, 8, "__FILE__"));
+                                 (ml == 8 && (dev_streq_cstr(s + ms, 8, "__LINE__") || dev_streq_cstr(s + ms, 8, "__FILE__")));
                     }
                     if (!push_val(is_def ? 1 : 0, false)) return false;
                     expect_val = false;
@@ -9018,7 +9018,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
                     if (in_r) {
                         d = d_dirs[didx + lane];
                         is_def = (d.kind == DIR_DEFINE && d.macro_def_id != UINT32_MAX &&
-                                  ((first_batch && lane == 0u) || (d.gap_flags & GAP_WS_ONLY));
+                                  ((first_batch && lane == 0u) || (d.gap_flags & GAP_WS_ONLY)));
                     }
                     uint32_t non_def_m = gpu_group32::ballot(!is_def);
                     uint32_t run = non_def_m ? (uint32_t)(__ffs(non_def_m) - 1) : 32u;
@@ -11683,11 +11683,11 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
     uint8_t  *d_chunk_st = C.chunk_st.ensure<uint8_t>(vchunks + 1);
     CUDA_CHECK(gpu_runtime::allocate(&d_vdfa,     sizeof(uint64_t) * vchunks));
     CUDA_CHECK(gpu_runtime::allocate(&d_vdfa_pre, sizeof(uint64_t) * vchunks));
-    CUDA_CHECK(gpu_runtime::allocate(&d_vnl,      sizeof(uint32_t) * (vchunks + 1));
-    CUDA_CHECK(gpu_runtime::allocate(&d_vdcnt,    sizeof(uint32_t) * (vchunks + 1));
-    CUDA_CHECK(gpu_runtime::allocate(&d_vdoff,    sizeof(uint32_t) * (vchunks + 1));
-    CUDA_CHECK(gpu_runtime::clear(d_vnl + vchunks, 0, sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_vdcnt + vchunks, 0, sizeof(uint32_t));
+    CUDA_CHECK(gpu_runtime::allocate(&d_vnl,      sizeof(uint32_t) * (vchunks + 1)));
+    CUDA_CHECK(gpu_runtime::allocate(&d_vdcnt,    sizeof(uint32_t) * (vchunks + 1)));
+    CUDA_CHECK(gpu_runtime::allocate(&d_vdoff,    sizeof(uint32_t) * (vchunks + 1)));
+    CUDA_CHECK(gpu_runtime::clear(d_vnl + vchunks, 0, sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_vdcnt + vchunks, 0, sizeof(uint32_t)));
 
     uint32_t vgrid64 = (vchunks + 63u) / 64u;
     uint32_t vgrid   = (vchunks + 255u) / 256u;
@@ -11715,9 +11715,9 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
 
     uint32_t* d_dir_keys = nullptr;
     int32_t*  d_owner_fid = nullptr;
-    CUDA_CHECK(gpu_runtime::allocate(&d_dir_keys,  sizeof(uint32_t) * (total_dirs + 1));
-    CUDA_CHECK(gpu_runtime::allocate(&d_owner_fid, sizeof(int32_t)  * (total_dirs + 1));
-    CUDA_CHECK(gpu_runtime::clear(d_owner_fid, 0xFF, sizeof(int32_t) * (total_dirs + 1));
+    CUDA_CHECK(gpu_runtime::allocate(&d_dir_keys,  sizeof(uint32_t) * (total_dirs + 1)));
+    CUDA_CHECK(gpu_runtime::allocate(&d_owner_fid, sizeof(int32_t)  * (total_dirs + 1)));
+    CUDA_CHECK(gpu_runtime::clear(d_owner_fid, 0xFF, sizeof(int32_t) * (total_dirs + 1)));
 
     k_vfs_dir_emit<<<vgrid, 256>>>(vfs.d_data, vn, d_vdfa_pre, d_vnl_pre, d_vdcnt, d_vdoff, vchunks, d_dirs, d_dir_keys);
     k_vfs_map_file_dirs<<<(vfs.num_files + 255) / 256, 256>>>(
@@ -11747,11 +11747,11 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
     uint32_t*      d_shbloom = C.sheavy_bloom.ensure<uint32_t>(PP_HBLOOM_WORDS);
     uint32_t*      d_pids    = C.predef_ids.ensure<uint32_t>(2048);
     uint32_t*      d_cnts    = C.counters.ensure<uint32_t>(16); // [0]=ndefs,[1]=nparams,[2]=txt,[3]=npdefs,[4]=tmpl_nc
-    CUDA_CHECK(gpu_runtime::clear(d_gbloom,  0, PP_GBLOOM_WORDS * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_ubloom,  0, PP_UBLOOM_WORDS * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_hbloom,  0, PP_HBLOOM_WORDS * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_shbloom, 0, PP_HBLOOM_WORDS * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_cnts,    0, 16 * sizeof(uint32_t));
+    CUDA_CHECK(gpu_runtime::clear(d_gbloom,  0, PP_GBLOOM_WORDS * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_ubloom,  0, PP_UBLOOM_WORDS * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_hbloom,  0, PP_HBLOOM_WORDS * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_shbloom, 0, PP_HBLOOM_WORDS * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_cnts,    0, 16 * sizeof(uint32_t)));
 
     if (total_dirs > 0) {
         k_vfs_predecode_dirs<<<(total_dirs + 255) / 256, 256>>>(
@@ -11779,7 +11779,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
         uint32_t mgrid = (C.num_vmd_defs + 255) / 256;
         uint32_t max_nr_segs = C.num_vmd_defs * 4u + 4096u;
         VfsNrSeg* d_nr_segs = C.vmd_nr_segs.ensure<VfsNrSeg>(max_nr_segs);
-        CUDA_CHECK(gpu_runtime::clear(d_cnts + 5, 0, sizeof(uint32_t));
+        CUDA_CHECK(gpu_runtime::clear(d_cnts + 5, 0, sizeof(uint32_t)));
         k_vfs_classify_macros<<<mgrid, 256>>>(d_defs, C.num_vmd_defs, d_params, d_text, d_gbloom, d_hbloom,
                                               d_nr_segs, d_cnts + 5, max_nr_segs, d_shbloom);
         // Propagate heavy-macro Bloom 4 hops + super-heavy Bloom 4 hops (catches percpu_add_op -> __IP6_ADD_STATS & ALTERNATIVE_2 -> cpu_feature_enabled!)
@@ -11816,8 +11816,8 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
         uint32_t* d_gcnt = C.gap_sub_cnt.ensure<uint32_t>(num_vfs_gaps + 1);
         uint32_t* d_goff = C.gap_sub_off.ensure<uint32_t>(num_vfs_gaps + 1);
         uint32_t* d_ggid = C.giant_rids.ensure<uint32_t>(num_vfs_gaps + 1);
-        CUDA_CHECK(gpu_runtime::clear(d_gcnt + num_vfs_gaps, 0, sizeof(uint32_t));
-        CUDA_CHECK(gpu_runtime::clear(d_cnts + 6, 0, sizeof(uint32_t));
+        CUDA_CHECK(gpu_runtime::clear(d_gcnt + num_vfs_gaps, 0, sizeof(uint32_t)));
+        CUDA_CHECK(gpu_runtime::clear(d_cnts + 6, 0, sizeof(uint32_t)));
         uint32_t ggrid = (num_vfs_gaps + 255u) / 256u;
         k_vfs_presplit_small_count<<<ggrid, 256u>>>(
             vfs, d_dirs, d_owner_fid, d_fdir_s, d_fdir_e, d_fbase_nl, d_hbloom,
@@ -11837,7 +11837,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
             d_gt_cnt  = C.gtile_cnt.ensure<uint32_t>(num_vfs_giants + 1);
             d_gt_off  = C.gtile_off.ensure<uint32_t>(num_vfs_giants + 1);
             d_gg_meta = C.ggap_meta.ensure<GiantGapMeta>(num_vfs_giants);
-            CUDA_CHECK(gpu_runtime::clear(d_gt_cnt + num_vfs_giants, 0, sizeof(uint32_t));
+            CUDA_CHECK(gpu_runtime::clear(d_gt_cnt + num_vfs_giants, 0, sizeof(uint32_t)));
             uint32_t gng = (num_vfs_giants + 63u) / 64u;
             k_vfs_giant_count_tiles<<<gng, 64u>>>(
                 vfs, d_dirs, d_owner_fid, d_fdir_s, d_fdir_e, d_fbase_nl, d_chunk_st,
@@ -11854,7 +11854,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
             d_gt_ccnt = C.gtile_ccnt.ensure<uint32_t>(total_gtiles + 1);
             d_gt_coff = C.gtile_coff.ensure<uint32_t>(total_gtiles + 1);
             uint32_t* d_gt_cuts = C.gtile_cuts.ensure<uint32_t>((size_t)total_gtiles * PP_MAX_TILE_CUTS + 16);
-            CUDA_CHECK(gpu_runtime::clear(d_gt_ccnt + total_gtiles, 0, sizeof(uint32_t));
+            CUDA_CHECK(gpu_runtime::clear(d_gt_ccnt + total_gtiles, 0, sizeof(uint32_t)));
 
             k_vfs_giant_build_tiles<<<gng, 64u>>>(d_ggid, d_gt_cnt, d_gt_off, d_gg_meta, num_vfs_giants, d_gt_desc);
             k_vfs_giant_tile_scan<<<total_gtiles, 256u>>>(
@@ -11910,9 +11910,9 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
     uint32_t*   d_tbloom  = C.tmpl_bloom.ensure<uint32_t>(PP_BLOOM_WORDS);
     uint32_t*   d_tonce   = C.tmpl_once.ensure<uint32_t>(once_words);
     PpTuState*  d_tstate  = C.tmpl_state.ensure<PpTuState>(1);
-    CUDA_CHECK(gpu_runtime::clear(d_thash,  0xFF, want_hash_cap * sizeof(uint16_t));
-    CUDA_CHECK(gpu_runtime::clear(d_tbloom, 0,    PP_BLOOM_WORDS * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_tonce,  0,    once_words * sizeof(uint32_t));
+    CUDA_CHECK(gpu_runtime::clear(d_thash,  0xFF, want_hash_cap * sizeof(uint16_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_tbloom, 0,    PP_BLOOM_WORDS * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_tonce,  0,    once_words * sizeof(uint32_t)));
 
     PpTuState h_ts{};
     h_ts.hash_head   = d_thash;
@@ -11925,10 +11925,10 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
 
     uint32_t* d_tmpl_fids = nullptr;
     uint32_t* d_reinc_tmpl = nullptr;
-    CUDA_CHECK(gpu_runtime::allocate(&d_tmpl_fids,  once_words * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::allocate(&d_reinc_tmpl, once_words * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_tmpl_fids,  0, once_words * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_reinc_tmpl, 0, once_words * sizeof(uint32_t));
+    CUDA_CHECK(gpu_runtime::allocate(&d_tmpl_fids,  once_words * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::allocate(&d_reinc_tmpl, once_words * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_tmpl_fids,  0, once_words * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_reinc_tmpl, 0, once_words * sizeof(uint32_t)));
 
     PpVfsShared sh{d_defs, d_params, d_text, nullptr, 0, nullptr, (const VfsNrSeg*)C.vmd_nr_segs.ptr};
     char* d_tscr = C.skel_scr.ensure<char>(65536);
@@ -11943,14 +11943,14 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
     uint32_t h_folded = 0, h_num_ifs = 0;
     if (total_dirs > 0) {
         uint32_t* d_mbloom = C.mut_bloom.ensure<uint32_t>(PP_GBLOOM_WORDS);
-        CUDA_CHECK(gpu_runtime::clear(d_mbloom, 0, PP_GBLOOM_WORDS * sizeof(uint32_t));
+        CUDA_CHECK(gpu_runtime::clear(d_mbloom, 0, PP_GBLOOM_WORDS * sizeof(uint32_t)));
         uint32_t dgrid = (total_dirs + 255) / 256;
         k_vfs_mark_mutable_macros<<<dgrid, 256>>>(d_dirs, d_owner_fid, total_dirs, d_defs, d_tmpl_fids, d_tstate, d_mbloom, d_reinc_tmpl);
         k_vfs_mark_reinc_tmpl_macros<<<dgrid, 256>>>(d_dirs, d_owner_fid, total_dirs, d_defs, d_reinc_tmpl, d_mbloom);
 
         uint32_t* d_if_list = C.miss_cids.ensure<uint32_t>(total_dirs + 1);
         // d_cnts[12]=num_ifs, d_cnts[13]=next_if, d_cnts[14]=folded_cnt
-        CUDA_CHECK(gpu_runtime::clear(d_cnts + 12, 0, 4 * sizeof(uint32_t));
+        CUDA_CHECK(gpu_runtime::clear(d_cnts + 12, 0, 4 * sizeof(uint32_t)));
         k_vfs_fold_tmpl_ifdefs<<<dgrid, 256>>>(
             vfs, sh, d_tstate, d_dirs, d_owner_fid, total_dirs, d_tmpl_fids, d_mbloom,
             d_if_list, d_cnts + 12, d_cnts + 14);
@@ -11966,7 +11966,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
             // Pass 0.5d: Pre-compile remaining unfolded #if/#elif into 16B bytecode!
             uint32_t max_if_bc = h_num_ifs * 16u + 4096u;
             IfBcInst* d_if_bc = C.if_bc.ensure<IfBcInst>(max_if_bc);
-            CUDA_CHECK(gpu_runtime::clear(d_cnts + 15, 0, sizeof(uint32_t));
+            CUDA_CHECK(gpu_runtime::clear(d_cnts + 15, 0, sizeof(uint32_t)));
             k_vfs_compile_ifs<<<(h_num_ifs + 127u) / 128u, 128u>>>(
                 vfs, d_dirs, d_if_list, h_num_ifs, d_if_bc, d_cnts + 15, max_if_bc);
         }
@@ -11995,8 +11995,8 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
         char* d_escr = C.exp_scr.ensure<char>((size_t)tw * 262144u);
         char* d_wout = C.worker_out.ensure<char>((size_t)tw * 262144u);
         uint64_t* d_sbump = (uint64_t*)(d_cnts + 8);
-        CUDA_CHECK(gpu_runtime::clear(d_cnts + 5, 0, 11 * sizeof(uint32_t));
-        CUDA_CHECK(gpu_runtime::clear(d_clen, 0, (tmpl_nc + 1) * sizeof(uint32_t));
+        CUDA_CHECK(gpu_runtime::clear(d_cnts + 5, 0, 11 * sizeof(uint32_t)));
+        CUDA_CHECK(gpu_runtime::clear(d_clen, 0, (tmpl_nc + 1) * sizeof(uint32_t)));
 
         k_pp_expand_misses<<<tw, 1>>>(
             vfs, sh, no_hc, d_tstate, d_tchunks, nullptr, tmpl_nc, d_cnts + 5,
@@ -12036,7 +12036,7 @@ inline void pp_ensure_vfs_pass0(const GpuVfs& vfs, bool heavy_hdrs, bool linux_h
     C.p1_hdr_acts.ensure<PpP1Act>(C.p1_hdr_acts_cap);
     C.p1_hdr_deps.ensure<HdrCacheDep>(C.p1_hdr_deps_cap);
     uint32_t* d_p1b = C.p1_hdr_bumps.ensure<uint32_t>(8);
-    CUDA_CHECK(gpu_runtime::clear(d_p1s, 0, sizeof(uint32_t) * (vfs.num_files + 1));
+    CUDA_CHECK(gpu_runtime::clear(d_p1s, 0, sizeof(uint32_t) * (vfs.num_files + 1)));
     CUDA_CHECK(gpu_runtime::clear(d_p1b, 0, sizeof(uint32_t) * 8));
 
     // Initialize persistent 2-way dep-verified per-directive #if fallback cache!
@@ -12127,8 +12127,8 @@ inline void run_gpu_preprocessor(
     uint32_t*   d_tu_coff    = C.tu_coff.ensure<uint32_t>(num_tus + 1);
     uint32_t*   d_cnts       = C.counters.ensure<uint32_t>(20);
 
-    CUDA_CHECK(gpu_runtime::clear(d_tu_ccnt, 0, (num_tus + 1) * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_cnts + 5, 0, 15 * sizeof(uint32_t));
+    CUDA_CHECK(gpu_runtime::clear(d_tu_ccnt, 0, (num_tus + 1) * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_cnts + 5, 0, 15 * sizeof(uint32_t)));
 
     std::vector<PpTuState> h_states(num_tus);
     for (uint32_t t = 0; t < num_tus; t++) {
@@ -12184,11 +12184,11 @@ inline void run_gpu_preprocessor(
     uint32_t* d_p1_prof = nullptr;
     uint32_t* d_fb_diag = nullptr;
     if (tr) {
-        CUDA_CHECK(gpu_runtime::allocate(&d_p1_prof, 16 * sizeof(uint32_t));
-        CUDA_CHECK(gpu_runtime::clear(d_p1_prof, 0, 16 * sizeof(uint32_t));
-        CUDA_CHECK(gpu_runtime::allocate(&d_fb_diag, 4 * sizeof(uint32_t));
-        CUDA_CHECK(gpu_runtime::clear(d_fb_diag, 0, 4 * sizeof(uint32_t));
-        CUDA_CHECK(gpu_runtime::clear((uint32_t*)C.p1_hdr_bumps.ptr + 2, 0, 2 * sizeof(uint32_t));
+        CUDA_CHECK(gpu_runtime::allocate(&d_p1_prof, 16 * sizeof(uint32_t)));
+        CUDA_CHECK(gpu_runtime::clear(d_p1_prof, 0, 16 * sizeof(uint32_t)));
+        CUDA_CHECK(gpu_runtime::allocate(&d_fb_diag, 4 * sizeof(uint32_t)));
+        CUDA_CHECK(gpu_runtime::clear(d_fb_diag, 0, 4 * sizeof(uint32_t)));
+        CUDA_CHECK(gpu_runtime::clear((uint32_t*)C.p1_hdr_bumps.ptr + 2, 0, 2 * sizeof(uint32_t)));
     }
     // d_cnts[5]=next_tu_fast, d_cnts[16]=num_fb, d_cnts[17]=next_tu_slow
     k_pp_skeleton_fast<<<skel_workers, 32>>>(
@@ -12270,7 +12270,7 @@ inline void run_gpu_preprocessor(
     uint32_t* d_split_off = C.split_off.ensure<uint32_t>(raw_total + 1);
     uint32_t* d_tu_ccnt_f = C.tu_ccnt_final.ensure<uint32_t>(num_tus + 1);
     uint32_t* d_tu_coff_f = C.tu_coff_final.ensure<uint32_t>(num_tus + 1);
-    CUDA_CHECK(gpu_runtime::clear(d_split_cnt + raw_total, 0, sizeof(uint32_t));
+    CUDA_CHECK(gpu_runtime::clear(d_split_cnt + raw_total, 0, sizeof(uint32_t)));
 
     k_pp_compact_chunks<<<num_tus, 128>>>(d_raw_chunks, d_tu_ccnt, d_tu_coff, num_tus, max_chunks_per_tu, d_raw_flat);
 
@@ -12292,8 +12292,8 @@ inline void run_gpu_preprocessor(
             (const VfsSubChunk*)C.vfs_subchunks.ptr, C.num_vfs_gaps, d_split_off, d_fc_tmp);
         k_pp_remap_tu_chunks<<<(num_tus + 64u) / 64u, 64u>>>(d_tu_coff, d_split_off, num_tus, d_tu_coff_f, d_tu_ccnt_f);
     } else {
-        CUDA_CHECK(gpu_runtime::clear(d_tu_coff_f, 0, sizeof(uint32_t) * (num_tus + 1));
-        CUDA_CHECK(gpu_runtime::clear(d_tu_ccnt_f, 0, sizeof(uint32_t) * (num_tus + 1));
+        CUDA_CHECK(gpu_runtime::clear(d_tu_coff_f, 0, sizeof(uint32_t) * (num_tus + 1)));
+        CUDA_CHECK(gpu_runtime::clear(d_tu_ccnt_f, 0, sizeof(uint32_t) * (num_tus + 1)));
     }
     if (tr) CUDA_CHECK(gpu_runtime::event_record(et3));
 
@@ -12305,7 +12305,7 @@ inline void run_gpu_preprocessor(
     uint32_t* d_cout_len    = C.cout_len.ensure<uint32_t>(total_chunks + 1);
     uint32_t* d_cout_off    = C.cout_off.ensure<uint32_t>(total_chunks + 1);
     uint64_t* d_stage_off   = C.stage_off.ensure<uint64_t>(total_chunks + 1);
-    CUDA_CHECK(gpu_runtime::clear(d_cout_len, 0, sizeof(uint32_t) * (total_chunks + 1));
+    CUDA_CHECK(gpu_runtime::clear(d_cout_len, 0, sizeof(uint32_t) * (total_chunks + 1)));
     d_tu_coff = d_tu_coff_f;
     d_tu_ccnt = d_tu_ccnt_f;
 
@@ -12332,7 +12332,7 @@ inline void run_gpu_preprocessor(
     uint32_t* d_miss_cids = C.miss_cids.ensure<uint32_t>(total_chunks + 1);
     uint64_t* d_stage_bump = (uint64_t*)(d_cnts + 8);
     // d_cnts[6]=next_tile, d_cnts[7]=num_misses, d_cnts[8..9]=stage_bump, d_cnts[10]=next_miss
-    CUDA_CHECK(gpu_runtime::clear(d_cnts + 6, 0, 10 * sizeof(uint32_t));
+    CUDA_CHECK(gpu_runtime::clear(d_cnts + 6, 0, 10 * sizeof(uint32_t)));
 
     uint32_t* d_hcb = (uint32_t*)C.hcache_bumps.ptr;
     PpHdrCacheDev hc{
@@ -12386,10 +12386,10 @@ inline void run_gpu_preprocessor(
                     uint32_t* d_hpos = C.tu_hpos.ensure<uint32_t>(num_tus + 1);
                     uint32_t* d_upos = C.tu_upos.ensure<uint32_t>(num_tus + 1);
                     uint32_t* d_scid = C.sorted_cids.ensure<uint32_t>(tot_m + 1);
-                    CUDA_CHECK(gpu_runtime::clear(d_hcnt, 0, sizeof(uint32_t) * (num_tus + 1));
-                    CUDA_CHECK(gpu_runtime::clear(d_ucnt, 0, sizeof(uint32_t) * (num_tus + 1));
-                    CUDA_CHECK(gpu_runtime::clear(d_hpos, 0, sizeof(uint32_t) * (num_tus + 1));
-                    CUDA_CHECK(gpu_runtime::clear(d_upos, 0, sizeof(uint32_t) * (num_tus + 1));
+                    CUDA_CHECK(gpu_runtime::clear(d_hcnt, 0, sizeof(uint32_t) * (num_tus + 1)));
+                    CUDA_CHECK(gpu_runtime::clear(d_ucnt, 0, sizeof(uint32_t) * (num_tus + 1)));
+                    CUDA_CHECK(gpu_runtime::clear(d_hpos, 0, sizeof(uint32_t) * (num_tus + 1)));
+                    CUDA_CHECK(gpu_runtime::clear(d_upos, 0, sizeof(uint32_t) * (num_tus + 1)));
 
                     uint32_t mgrid = (tot_m + 127u) / 128u;
                     k_pp_count_tu_misses<<<mgrid, 128u>>>(d_flat_chunks, d_h, n_h, d_u, n_u, d_e, n_e, d_hcnt, d_ucnt);
@@ -12427,8 +12427,8 @@ inline void run_gpu_preprocessor(
                 uint32_t* d_uniq  = C.uniq_cids.ensure<uint32_t>(num_misses);
                 uint32_t* d_dup   = C.dup_cids.ensure<uint32_t>(num_misses);
                 uint32_t* d_rem   = C.rem_cids.ensure<uint32_t>(num_misses);
-                CUDA_CHECK(gpu_runtime::clear(d_dht, 0, 65536u * sizeof(uint32_t));
-                CUDA_CHECK(gpu_runtime::clear(d_cnts + 11, 0, 6 * sizeof(uint32_t)); // [11]=uniq,[12]=dup,[13]=rem,[14]=next2,[15]=heavy
+                CUDA_CHECK(gpu_runtime::clear(d_dht, 0, 65536u * sizeof(uint32_t)));
+                CUDA_CHECK(gpu_runtime::clear(d_cnts + 11, 0, 6 * sizeof(uint32_t))); // [11]=uniq,[12]=dup,[13]=rem,[14]=next2,[15]=heavy
 
                 k_pp_dedup_misses<<<(num_misses + 127u) / 128u, 128u>>>(
                     vfs.d_data, (const uint32_t*)C.sheavy_bloom.ptr,
@@ -12585,8 +12585,8 @@ inline void run_gpu_pp_refresh_pch_states(
     uint32_t*   d_tu_ccnt    = C.tu_ccnt.ensure<uint32_t>(num_pchs + 1);
     uint32_t*   d_cnts       = C.counters.ensure<uint32_t>(20);
 
-    CUDA_CHECK(gpu_runtime::clear(d_tu_ccnt, 0, (num_pchs + 1) * sizeof(uint32_t));
-    CUDA_CHECK(gpu_runtime::clear(d_cnts + 5, 0, 15 * sizeof(uint32_t));
+    CUDA_CHECK(gpu_runtime::clear(d_tu_ccnt, 0, (num_pchs + 1) * sizeof(uint32_t)));
+    CUDA_CHECK(gpu_runtime::clear(d_cnts + 5, 0, 15 * sizeof(uint32_t)));
 
     std::vector<PpTuState> h_states(num_pchs);
     for (uint32_t t = 0; t < num_pchs; t++) {
