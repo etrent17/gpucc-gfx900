@@ -101,3 +101,9 @@ block-test: build/block-test-$(BACKEND)-$(GPU_ARCH)
 build/block-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_block_test.cu src/gpu_block.cuh src/gpu_runtime.cuh tests/gpu-runtime.mk
 	mkdir -p build
 	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
+
+.PHONY: indexer-compile-test
+indexer-compile-test: build/indexer-compile-test-$(BACKEND)-$(GPU_ARCH)
+build/indexer-compile-test-$(BACKEND)-$(GPU_ARCH): tests/gpu_indexer_compile_test.cu src/gpu_struct_index.cuh src/gpu_block.cuh src/gpu_sort.cuh src/gpu_scan.cuh tests/gpu-runtime.mk
+	mkdir -p build
+	$(RUNTIME_CC) $(RUNTIME_FLAGS) -O0 -std=c++17 $< -o $@
