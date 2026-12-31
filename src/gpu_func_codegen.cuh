@@ -4575,6 +4575,9 @@ struct FuncCompilerT {
             uint32_t next_p = 0, tid_f = 0;
             int64_t  iv_f = 0;
             int32_t  slot_f = 0;
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4000000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             if (try_peek_imm_leaf(next_p, iv_f, tid_f)) {
                 cur_imm_ir = a.pos;
                 a.mov_ri64(RAX, (uint64_t)iv_f);
@@ -4584,6 +4587,9 @@ struct FuncCompilerT {
                 cur_imm = iv_f;
                 break;
             }
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4100000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             if (try_peek_local_scalar_leaf(next_p, slot_f, tid_f)) {
                 emit_load(tid_f, RBP, slot_f);
                 cur.pos = next_p;
@@ -4592,6 +4598,9 @@ struct FuncCompilerT {
                 has_runtime_lhs = true;
                 break;
             }
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4200000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             // Fast-Path A: Unary `~`, `!`, `-`, `+` on immediate or local scalar leaf (e.g. `~(e)`, `-1`, `!x`!)
             {
                 uint8_t uk = cur.kind();
