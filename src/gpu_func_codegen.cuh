@@ -3592,13 +3592,22 @@ struct FuncCompilerT {
     }
 
     __device__ __noinline__ ExprVal gen_unary(int depth) {
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x4700000000000000ULL | ((uint64_t)(uint32_t)depth & 0x00ffffffffffffffULL));
+#endif
         if (depth > 128) return {TID_I32, false, 0, 0};
         uint8_t k = cur.kind();
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x4710000000000000ULL | ((uint64_t)k & 0x00ffffffffffffffULL));
+#endif
         if (k == TK_EXTENSION) { cur.pos++; return gen_unary(depth + 1); }
 
         // Cast `(Type)unary` vs compound literal `(Type){...}` vs grouped expr `(expr)`
         if (k == TK_LPAREN) {
             uint8_t k1 = cur.kind(1);
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4720000000000000ULL | ((uint64_t)k1 & 0x00ffffffffffffffULL));
+#endif
             bool maybe_type = false;
             if (k1 == TK_IDENT) {
                 // Fast local check: if `k1` is a local variable/enum (not typedef), it's NEVER a cast -> skip global tu_find_sym!
@@ -3609,10 +3618,17 @@ struct FuncCompilerT {
                        k1 != TK_STAR && k1 != TK_AMP && k1 != TK_INC && k1 != TK_DEC && k1 != TK_SIZEOF) {
                 maybe_type = true;
             }
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4730000000000000ULL | ((uint64_t)maybe_type & 0x00ffffffffffffffULL));
+#endif
             if (maybe_type) {
+#ifdef GPUCC_PARSE_BC
+                parse_bc(0x4740000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
                 TokCursor probe{cur.ts, cur.pos + 1, cur.end};
                 LocalTypedefTable lt_u = get_ltabs();
 #ifdef GPUCC_PARSE_BC
+                parse_bc(0x4750000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
                 parse_bc(0x3000000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
 #endif
                 bool cast_type_start = is_type_start(probe, *env, &lt_u);

@@ -86,6 +86,22 @@ int test(int n) {
 int main(void) { return 0; }
 EOF
 
+cat >"$out/09-root-void-cast.c" <<'EOF'
+int test(int n) {
+    (void)n;
+    return n;
+}
+int main(void) { return 0; }
+EOF
+
+cat >"$out/10-root-int-cast.c" <<'EOF'
+int test(int n) {
+    (int)n;
+    return n;
+}
+int main(void) { return 0; }
+EOF
+
 fail=0
 for fixture in "$out"/0*.c; do
     name=$(basename "$fixture" .c)
