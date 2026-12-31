@@ -52,7 +52,7 @@ for fixture in "$out"/0*.c; do
         -u GPUCC_PARSE_BULK_WORKER \
         -u GPUCC_PARSE_BULK_LIMIT \
         -u GPUCC_PARSE_DISABLE_SOLO_QUEUE \
-        GPUCC_PARSE_JOB_DEBUG=1 \
+        -u GPUCC_PARSE_JOB_DEBUG \
         GPUCC_PARSE_DEBUG=1 \
         GPUCC_TRACE=1 \
         timeout 600s "$bin" "$fixture" -o "$out/$name.out" --profile >"$log" 2>&1
