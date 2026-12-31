@@ -6,6 +6,14 @@
 #include "gpu_x86_enc.cuh"
 #include "gpu_types.cuh"
 #include "gpu_decl_pass.cuh"
+#ifdef GPUCC_PARSE_BC
+__device__ uint64_t g_parse_bc[16384];
+__device__ uint32_t g_parse_bc_cnt;
+__device__ __forceinline__ void parse_bc(uint64_t rec) {
+    uint32_t i = atomicAdd(&g_parse_bc_cnt, 1u);
+    if (i < 16384u) g_parse_bc[i] = rec;
+}
+#endif
 #define GPUCC_ARCH_D_ONLY 1
 #include "gpu_func_codegen.cuh"
 #include "gpu_ir.cuh"
@@ -6111,6 +6119,15 @@ void gpu_run_backend_arch_d(
             uint32_t p_lpw = (phase == 1u) ? parse_lpw : 1u;
             uint32_t cas_cl = (phase == 1u && enable_dual_lean) ? 1u : 0u;
             const bool debug_parse = getenv("GPUCC_PARSE_DEBUG") != nullptr;
+#ifdef GPUCC_PARSE_BC
+            if (debug_parse) {
+                fprintf(stderr, "[PARSE-BC] pools: ir=%p scratch=%p bumps=%p meta=%p jobs=%p envs=%p par_funcs=%p par_chunks=%p ptr=%p ir_cap=%u scratch_cap=%zu\n",
+                        (void*)d_ir_arena, (void*)d_scratches, (void*)d_bumps, (void*)d_meta,
+                        (void*)d_jobs, (void*)d_envs, (void*)d_par_funcs, (void*)d_par_chunks, (void*)d_ptr,
+                        (unsigned)IR_ARENA_CAP, P.scratches.cap);
+                fflush(stderr);
+            }
+#endif
             if (debug_parse) {
                 fprintf(stderr, "[PARSE-DEBUG] variant=%s grid=%u block=%u phase=%u funcs=%u chunks=%u par_funcs=%u scratch_bytes=%zu scratch_needed=%zu lpw=%u cas=%u solo=%u solo_cap=%u drain=%u fallback=%u ir_cap=%u dual_lean=%u\n",
                         use_kern_parse ? "kernel" : "c99", grid_n, bdim, phase, total_funcs, n_par_chunks, n_par_funcs,
@@ -6156,7 +6173,31 @@ void gpu_run_backend_arch_d(
                 GPU_CHECK(gpu_runtime::last_error());
                 fprintf(stderr, "[PARSE-DEBUG] launch accepted; synchronizing\n");
                 fflush(stderr);
-                GPU_CHECK(gpu_runtime::synchronize());
+                const auto parse_sync_err = gpu_runtime::synchronize();
+                if (parse_sync_err != gpu_runtime::success) {
+                    fprintf(stderr, "[PARSE-BC] parser sync failed: %s\n", gpu_runtime::error_string(parse_sync_err));
+#ifdef GPUCC_PARSE_BC
+                    uint32_t h_parse_bc_cnt = 0;
+                    uint64_t h_parse_bc[16384];
+#if defined(GPUCC_USE_HIP)
+                    hipError_t bc_cnt_err = hipMemcpyFromSymbol(&h_parse_bc_cnt, g_parse_bc_cnt, sizeof(h_parse_bc_cnt), 0, hipMemcpyDeviceToHost);
+                    hipError_t bc_buf_err = (bc_cnt_err == hipSuccess) ? hipMemcpyFromSymbol(h_parse_bc, g_parse_bc, sizeof(h_parse_bc), 0, hipMemcpyDeviceToHost) : bc_cnt_err;
+#else
+                    cudaError_t bc_cnt_err = cudaMemcpyFromSymbol(&h_parse_bc_cnt, g_parse_bc_cnt, sizeof(h_parse_bc_cnt), 0, cudaMemcpyDeviceToHost);
+                    cudaError_t bc_buf_err = (bc_cnt_err == cudaSuccess) ? cudaMemcpyFromSymbol(h_parse_bc, g_parse_bc, sizeof(h_parse_bc), 0, cudaMemcpyDeviceToHost) : bc_cnt_err;
+#endif
+                    if (bc_cnt_err != gpu_runtime::success || bc_buf_err != gpu_runtime::success) {
+                        fprintf(stderr, "[PARSE-BC] ring copy failed: count=%s records=%s\n",
+                                gpu_runtime::error_string(bc_cnt_err), gpu_runtime::error_string(bc_buf_err));
+                    } else {
+                        uint32_t n_bc = h_parse_bc_cnt < 16384u ? h_parse_bc_cnt : 16384u;
+                        fprintf(stderr, "[PARSE-BC] count=%u stored=%u\n", h_parse_bc_cnt, n_bc);
+                        for (uint32_t i = 0; i < n_bc; ++i)
+                            fprintf(stderr, "[PARSE-BC] %04u %016llx\n", i, (unsigned long long)h_parse_bc[i]);
+                    }
+#endif
+                    GPU_CHECK(parse_sync_err);
+                }
                 fprintf(stderr, "[PARSE-DEBUG] parser synchronization passed\n");
                 fflush(stderr);
             }

@@ -3,6 +3,9 @@
 #include "gpu_x86_enc.cuh"
 #include "gpu_types.cuh"
 #include "gpu_decl_pass.cuh"
+#ifdef GPUCC_PARSE_BC
+extern __device__ void parse_bc(uint64_t rec);
+#endif
 
 // ============================================================
 // Arch C: Massively Parallel Function-Per-Thread C99 Compiler
@@ -2964,6 +2967,9 @@ struct FuncCompilerT {
     __device__ __noinline__ ExprVal gen_primary_builtin(uint8_t k, int depth) {
         // ---- Compiler Builtins (va_start, va_arg, va_end, va_copy, offsetof, expect, bswap, clz, ctz, popcount) ----
         if (k == TK_BUILTIN_VA_START) {
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x1000000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             cur.pos++; cur.match(TK_LPAREN);
             ExprVal ap = gen_assign(depth + 1); // evaluates va_list address (decays to ptr!) in RAX
             (void)ap;
@@ -2989,10 +2995,16 @@ struct FuncCompilerT {
             return {TID_VOID, false, 0, 0};
         }
         if (k == TK_BUILTIN_VA_END) {
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x1200000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             cur.pos++; cur.skip_balanced(TK_LPAREN, TK_RPAREN);
             return {TID_VOID, false, 0, 0};
         }
         if (k == TK_BUILTIN_VA_COPY) {
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x1300000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             cur.pos++; cur.match(TK_LPAREN);
             gen_assign(depth + 1); // dst ptr in RAX
             a.push(RAX);
@@ -3007,11 +3019,17 @@ struct FuncCompilerT {
             return {TID_VOID, false, 0, 0};
         }
         if (k == TK_BUILTIN_VA_ARG) {
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x1100000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             cur.pos++; cur.match(TK_LPAREN);
             gen_assign(depth + 1); // ap pointer in RAX
             a.push(RAX);
             cur.match(TK_COMMA);
             uint32_t vtid = parse_type_name(cur, *env, 0);
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x1100000000000000ULL | ((uint64_t)vtid & 0x00ffffffffffffffULL));
+#endif
             cur.match(TK_RPAREN);
             a.pop(R10); // ap pointer in R10
 
@@ -8134,6 +8152,9 @@ struct FuncCompilerT {
     // ---- Top-Level Function Compilation Entry ----
     __device__ __noinline__ void compile_function() {
         const TypeRec& ft = env->types[func_type_id];
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x0100000000000000ULL | ((uint64_t)func_type_id & 0x00ffffffffffffffULL));
+#endif
         ret_tid = ft.base;
         frame_used = 0;
         max_frame_used = 0;
@@ -8202,6 +8223,9 @@ struct FuncCompilerT {
                 for (int x = 0; x < 8; x++) a.movsd_mx(RBP, rsa_rbp_off + 48 + x * 16, (uint8_t)x);
             }
         }
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x0200000000000000ULL | ((uint64_t)(uint32_t)rsa_rbp_off << 24) | (uint32_t)frame_used);
+#endif
 
         static const uint8_t GP_REGS[6] = {RDI, RSI, RDX, RCX, R8, R9};
         int gp_idx = 0, fp_idx = 0;
@@ -8266,12 +8290,21 @@ struct FuncCompilerT {
             }
         }
 
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x0300000000000000ULL | ((uint64_t)(uint32_t)gp_idx << 32) | ((uint64_t)(uint32_t)fp_idx << 24) | (uint32_t)cur.pos);
+#endif
         va_gp_start = (uint32_t)(gp_idx * 8);
         va_fp_start = (uint32_t)(48 + fp_idx * 16);
         va_overflow_off = caller_stk_off;
 
         // Parse and compile function body `{ ... }`!
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x0400000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
         gen_stmt(0);
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x0500000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
 
         // Patch all goto statements to their target labels (scoped by inline_id so multiple inlined helpers don't collide!)
         for (uint32_t g = 0; g < num_gotos; g++) {
