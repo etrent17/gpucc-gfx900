@@ -7662,11 +7662,26 @@ struct FuncCompilerT {
                         block_dead = false;
                     }
                 }
+#ifdef GPUCC_PARSE_BC
+                parse_bc(0x2800000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
                 if (is_local_or_global_type_start()) {
+#ifdef GPUCC_PARSE_BC
+                    parse_bc(0x2810000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
                     gen_local_decl(depth + 1);
+#ifdef GPUCC_PARSE_BC
+                    parse_bc(0x2820000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
                     stmt_terminated = false;
                 } else {
+#ifdef GPUCC_PARSE_BC
+                    parse_bc(0x2830000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
                     gen_stmt(depth + 1);
+#ifdef GPUCC_PARSE_BC
+                    parse_bc(0x2840000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
                     if (stmt_terminated) block_dead = true;
                 }
                 if (cur.pos == before) cur.pos++; // progress guarantee
