@@ -4039,6 +4039,9 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t w_in_blk = threadIdx.x >> 5;
     uint32_t warps_per_blk = (blockDim.x >= 64u) ? (blockDim.x >> 5) : 1u;
     uint32_t wid = blockIdx.x * warps_per_blk + w_in_blk;
+    // Diagnostic: exclude inactive workers before scratch initialization.
+    if (debug_phase1_jid != UINT32_MAX && wid != 0u)
+        return;
     if (par_phase == 0u && wid >= n_par_funcs) return;
     // SMEM-resident hot parser state (~5.0 KB/block -> 50 KB at 10 blks/SM inside 64 KB SMEM carveout -> occ=10 + 64 KB L1D!)
     // Eliminates 32-lane interleaved local-memory L1D thrashing for FuncCompilerT, local_hash[256], sym_cache[32], and field_cache[16]!
