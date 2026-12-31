@@ -38,6 +38,14 @@ int test(int n) {
 int main(void) { return 0; }
 EOF
 
+cat >"$out/03-read-inner-expression.c" <<'EOF'
+int test(int n) {
+    { int inner = n; inner; }
+    return n;
+}
+int main(void) { return 0; }
+EOF
+
 fail=0
 for fixture in "$out"/0*.c; do
     name=$(basename "$fixture" .c)
