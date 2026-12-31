@@ -10,7 +10,7 @@ bin=./build/gpucc-gfx900
 manifest="$out/manifest.txt"
 
 {
-    printf 'started_utc=%s\\n' "$stamp"
+    printf 'started_utc=%s\n' "$stamp"
     printf 'branch='; git branch --show-current
     printf 'head='; git rev-parse HEAD
     printf 'compiler='; sha256sum "$bin" 2>/dev/null || true
@@ -57,9 +57,9 @@ for fixture in "$out"/0*.c; do
         GPUCC_TRACE=1 \
         timeout 600s "$bin" "$fixture" -o "$out/$name.out" --profile >"$log" 2>&1
     rc=$?
-    printf '%s exit=%s log=%s\\n' "$name" "$rc" "$log" | tee -a "$manifest"
-    grep -E '\\[PARSE-JOB\\]|\\[PARSE-BC\\]|GPU ERROR|private_seg_size|Code=' "$log" || true
+    printf '%s exit=%s log=%s\n' "$name" "$rc" "$log" | tee -a "$manifest"
+    grep -E '\[PARSE-JOB\]|\[PARSE-BC\]|GPU ERROR|private_seg_size|Code=' "$log" || true
     if [[ "$rc" -ne 0 ]]; then fail=1; fi
 done
-printf 'Evidence: %s\\n' "$out"
+printf 'Evidence: %s\n' "$out"
 exit "$fail"
