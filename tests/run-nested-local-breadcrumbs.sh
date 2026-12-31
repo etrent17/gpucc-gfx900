@@ -46,6 +46,30 @@ int test(int n) {
 int main(void) { return 0; }
 EOF
 
+cat >"$out/04-void-cast-constant.c" <<'EOF'
+int test(int n) {
+    { (void)0; }
+    return n;
+}
+int main(void) { return 0; }
+EOF
+
+cat >"$out/05-void-cast-parameter.c" <<'EOF'
+int test(int n) {
+    { (void)n; }
+    return n;
+}
+int main(void) { return 0; }
+EOF
+
+cat >"$out/06-int-cast-parameter.c" <<'EOF'
+int test(int n) {
+    { (int)n; }
+    return n;
+}
+int main(void) { return 0; }
+EOF
+
 fail=0
 for fixture in "$out"/0*.c; do
     name=$(basename "$fixture" .c)

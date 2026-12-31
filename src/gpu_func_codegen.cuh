@@ -3612,10 +3612,20 @@ struct FuncCompilerT {
             if (maybe_type) {
                 TokCursor probe{cur.ts, cur.pos + 1, cur.end};
                 LocalTypedefTable lt_u = get_ltabs();
-                if (is_type_start(probe, *env, &lt_u)) {
+#ifdef GPUCC_PARSE_BC
+                parse_bc(0x3000000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
+                bool cast_type_start = is_type_start(probe, *env, &lt_u);
+#ifdef GPUCC_PARSE_BC
+                parse_bc(0x3100000000000000ULL | ((uint64_t)cast_type_start & 0x00ffffffffffffffULL));
+#endif
+                if (cast_type_start) {
                     uint32_t save = cur.pos;
                     cur.pos++;
                     uint32_t tid = parse_type_name(cur, *env, 0, &lt_u);
+#ifdef GPUCC_PARSE_BC
+                    parse_bc(0x3200000000000000ULL | ((uint64_t)tid & 0x00ffffffffffffffULL));
+#endif
                     if (cur.kind() == TK_RPAREN) {
                         cur.pos++;
                         if (cur.kind() == TK_LBRACE) {
@@ -3623,9 +3633,21 @@ struct FuncCompilerT {
                             cur.pos = save;
                             return gen_postfix(depth + 1);
                         }
+#ifdef GPUCC_PARSE_BC
+                        parse_bc(0x3300000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
                         ExprVal v = gen_unary(depth + 1);
+#ifdef GPUCC_PARSE_BC
+                        parse_bc(0x3400000000000000ULL | ((uint64_t)v.type_id & 0x00ffffffffffffffULL));
+#endif
                         uint32_t from = ty_decay(*env, v.type_id);
+#ifdef GPUCC_PARSE_BC
+                        parse_bc(0x3500000000000000ULL | ((uint64_t)tid & 0x00ffffffffffffffULL));
+#endif
                         emit_cast(from, tid);
+#ifdef GPUCC_PARSE_BC
+                        parse_bc(0x3600000000000000ULL | ((uint64_t)tid & 0x00ffffffffffffffULL));
+#endif
                         return {tid, false, 0, 0};
                     }
                     cur.pos = save;
