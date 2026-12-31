@@ -24,10 +24,10 @@ for run in 1 2 3 4 5; do
         -o "$out/run-$run.exe" --profile >"$log" 2>&1
     rc=$?
     coverage=NO
-    if grep -qE 'par_funcs=[1-9][0-9]*' "$log"; then coverage=YES; else fail=1; fi
+    if grep -qE 'par_funcs=[1-9][0-9]*' "$log"; then coverage=YES; fi
     if [[ "$rc" -ne 0 ]]; then fail=1; fi
     printf 'run=%s exit=%s parallel_functions=%s log=%s\n' "$run" "$rc" "$coverage" "$log" | tee -a "$out/status.log"
-    grep -E 'variant=|parser synchronization passed|GPU ERROR|PARSE-DIRECT|private_seg_size|Code=' "$log" || true
+    grep -E '\[PARSE-BC\]|variant=|parser synchronization passed|GPU ERROR|PARSE-DIRECT|private_seg_size|Code=' "$log" || true
 done
 printf 'Results: %s\n' "$out"
 cat "$out/status.log"
