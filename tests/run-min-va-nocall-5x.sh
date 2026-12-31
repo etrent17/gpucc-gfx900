@@ -13,6 +13,12 @@ if [[ ! -f "$src" ]]; then
     exit 2
 fi
 
+if ! strings "$bin" | grep -Fq '[PARSE-BC] pools:'; then
+    echo "Compiler lacks GPUCC_PARSE_BC instrumentation: $bin" >&2
+    echo 'Rebuild with: make hip-compiler-build HIPFLAGS="-O0 -std=c++17 -DGPUCC_PARSE_BC"' >&2
+    exit 3
+fi
+
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 out="logs/bc-minva-$stamp"
 mkdir -p "$out"
