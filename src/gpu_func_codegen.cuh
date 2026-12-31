@@ -539,14 +539,23 @@ struct FuncCompilerT {
     }
 
     __device__ inline int32_t find_local(uint64_t h, const char* /*nm*/, uint32_t len) const {
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x2500000000000000ULL | (h & 0x00ffffffffffffffULL));
+#endif
         int32_t i = (int32_t)local_hash_ptr[(uint32_t)(h & 255u)];
         while (i >= 0) {
             const LocalVar& lv = sc->locals[i];
             if (lv.name_hash == h && lv.name_len == len) {
+#ifdef GPUCC_PARSE_BC
+                parse_bc(0x2600000000000000ULL | ((uint64_t)(uint32_t)i & 0x00ffffffffffffffULL));
+#endif
                 return i;
             }
             i = (int32_t)lv.prev_local;
         }
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x2700000000000000ULL | (h & 0x00ffffffffffffffULL));
+#endif
         return -1;
     }
 
