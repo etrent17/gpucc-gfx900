@@ -7,11 +7,17 @@
 #include "gpu_types.cuh"
 #include "gpu_decl_pass.cuh"
 #ifdef GPUCC_PARSE_BC
-__device__ uint64_t g_parse_bc[16384];
-__device__ uint32_t g_parse_bc_cnt;
+__device__ uint64_t* g_parse_bc_records;
+__device__ uint32_t* g_parse_bc_count;
 __device__ __forceinline__ void parse_bc(uint64_t rec) {
-    uint32_t i = atomicAdd(&g_parse_bc_cnt, 1u);
-    if (i < 16384u) g_parse_bc[i] = rec;
+    uint64_t* records = g_parse_bc_records;
+    uint32_t* count = g_parse_bc_count;
+    if (!records || !count) return;
+    uint32_t i = atomicAdd(count, 1u);
+    if (i < 16384u) {
+        records[i] = rec;
+        __threadfence_system();
+    }
 }
 #endif
 #define GPUCC_ARCH_D_ONLY 1
@@ -6120,6 +6126,37 @@ void gpu_run_backend_arch_d(
             uint32_t cas_cl = (phase == 1u && enable_dual_lean) ? 1u : 0u;
             const bool debug_parse = getenv("GPUCC_PARSE_DEBUG") != nullptr;
 #ifdef GPUCC_PARSE_BC
+            uint64_t* h_parse_bc = nullptr;
+            uint64_t* d_parse_bc = nullptr;
+            uint32_t* h_parse_bc_count = nullptr;
+            uint32_t* d_parse_bc_count = nullptr;
+            if (debug_parse) {
+#if defined(GPUCC_USE_HIP)
+                GPU_CHECK(hipHostMalloc((void**)&h_parse_bc, 16384u * sizeof(uint64_t), hipHostMallocMapped));
+                GPU_CHECK(hipHostMalloc((void**)&h_parse_bc_count, sizeof(uint32_t), hipHostMallocMapped));
+                GPU_CHECK(hipHostGetDevicePointer((void**)&d_parse_bc, h_parse_bc, 0));
+                GPU_CHECK(hipHostGetDevicePointer((void**)&d_parse_bc_count, h_parse_bc_count, 0));
+                GPU_CHECK(hipMemcpyToSymbol(g_parse_bc_records, &d_parse_bc, sizeof(d_parse_bc), 0, hipMemcpyHostToDevice));
+                GPU_CHECK(hipMemcpyToSymbol(g_parse_bc_count, &d_parse_bc_count, sizeof(d_parse_bc_count), 0, hipMemcpyHostToDevice));
+#else
+                GPU_CHECK(cudaHostAlloc((void**)&h_parse_bc, 16384u * sizeof(uint64_t), cudaHostAllocMapped));
+                GPU_CHECK(cudaHostAlloc((void**)&h_parse_bc_count, sizeof(uint32_t), cudaHostAllocMapped));
+                GPU_CHECK(cudaHostGetDevicePointer((void**)&d_parse_bc, h_parse_bc, 0));
+                GPU_CHECK(cudaHostGetDevicePointer((void**)&d_parse_bc_count, h_parse_bc_count, 0));
+                GPU_CHECK(cudaMemcpyToSymbol(g_parse_bc_records, &d_parse_bc, sizeof(d_parse_bc), 0, cudaMemcpyHostToDevice));
+                GPU_CHECK(cudaMemcpyToSymbol(g_parse_bc_count, &d_parse_bc_count, sizeof(d_parse_bc_count), 0, cudaMemcpyHostToDevice));
+#endif
+                *h_parse_bc_count = 0;
+                for (uint32_t i = 0; i < 16384u; ++i) h_parse_bc[i] = 0;
+            } else {
+#if defined(GPUCC_USE_HIP)
+                GPU_CHECK(hipMemcpyToSymbol(g_parse_bc_records, &d_parse_bc, sizeof(d_parse_bc), 0, hipMemcpyHostToDevice));
+                GPU_CHECK(hipMemcpyToSymbol(g_parse_bc_count, &d_parse_bc_count, sizeof(d_parse_bc_count), 0, hipMemcpyHostToDevice));
+#else
+                GPU_CHECK(cudaMemcpyToSymbol(g_parse_bc_records, &d_parse_bc, sizeof(d_parse_bc), 0, cudaMemcpyHostToDevice));
+                GPU_CHECK(cudaMemcpyToSymbol(g_parse_bc_count, &d_parse_bc_count, sizeof(d_parse_bc_count), 0, cudaMemcpyHostToDevice));
+#endif
+            }
             if (debug_parse) {
                 fprintf(stderr, "[PARSE-BC] pools: ir=%p scratch=%p bumps=%p meta=%p jobs=%p envs=%p par_funcs=%p par_chunks=%p ptr=%p ir_cap=%u scratch_cap=%zu\n",
                         (void*)d_ir_arena, (void*)d_scratches, (void*)d_bumps, (void*)d_meta,
@@ -6177,29 +6214,24 @@ void gpu_run_backend_arch_d(
                 if (parse_sync_err != gpu_runtime::success) {
                     fprintf(stderr, "[PARSE-BC] parser sync failed: %s\n", gpu_runtime::error_string(parse_sync_err));
 #ifdef GPUCC_PARSE_BC
-                    uint32_t h_parse_bc_cnt = 0;
-                    uint64_t h_parse_bc[16384];
-#if defined(GPUCC_USE_HIP)
-                    hipError_t bc_cnt_err = hipMemcpyFromSymbol(&h_parse_bc_cnt, g_parse_bc_cnt, sizeof(h_parse_bc_cnt), 0, hipMemcpyDeviceToHost);
-                    hipError_t bc_buf_err = (bc_cnt_err == hipSuccess) ? hipMemcpyFromSymbol(h_parse_bc, g_parse_bc, sizeof(h_parse_bc), 0, hipMemcpyDeviceToHost) : bc_cnt_err;
-#else
-                    cudaError_t bc_cnt_err = cudaMemcpyFromSymbol(&h_parse_bc_cnt, g_parse_bc_cnt, sizeof(h_parse_bc_cnt), 0, cudaMemcpyDeviceToHost);
-                    cudaError_t bc_buf_err = (bc_cnt_err == cudaSuccess) ? cudaMemcpyFromSymbol(h_parse_bc, g_parse_bc, sizeof(h_parse_bc), 0, cudaMemcpyDeviceToHost) : bc_cnt_err;
-#endif
-                    if (bc_cnt_err != gpu_runtime::success || bc_buf_err != gpu_runtime::success) {
-                        fprintf(stderr, "[PARSE-BC] ring copy failed: count=%s records=%s\n",
-                                gpu_runtime::error_string(bc_cnt_err), gpu_runtime::error_string(bc_buf_err));
-                    } else {
-                        uint32_t n_bc = h_parse_bc_cnt < 16384u ? h_parse_bc_cnt : 16384u;
-                        fprintf(stderr, "[PARSE-BC] count=%u stored=%u\n", h_parse_bc_cnt, n_bc);
-                        for (uint32_t i = 0; i < n_bc; ++i)
-                            fprintf(stderr, "[PARSE-BC] %04u %016llx\n", i, (unsigned long long)h_parse_bc[i]);
-                    }
+                    uint32_t n_bc = *h_parse_bc_count < 16384u ? *h_parse_bc_count : 16384u;
+                    fprintf(stderr, "[PARSE-BC] count=%u stored=%u\\n", *h_parse_bc_count, n_bc);
+                    for (uint32_t i = 0; i < n_bc; ++i)
+                        fprintf(stderr, "[PARSE-BC] %04u %016llx\\n", i, (unsigned long long)h_parse_bc[i]);
 #endif
                     GPU_CHECK(parse_sync_err);
                 }
                 fprintf(stderr, "[PARSE-DEBUG] parser synchronization passed\n");
                 fflush(stderr);
+#ifdef GPUCC_PARSE_BC
+#if defined(GPUCC_USE_HIP)
+                GPU_CHECK(hipHostFree(h_parse_bc));
+                GPU_CHECK(hipHostFree(h_parse_bc_count));
+#else
+                GPU_CHECK(cudaFreeHost(h_parse_bc));
+                GPU_CHECK(cudaFreeHost(h_parse_bc_count));
+#endif
+#endif
             }
         };
 
