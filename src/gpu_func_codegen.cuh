@@ -4723,9 +4723,15 @@ struct FuncCompilerT {
                     }
                 }
             }
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4300000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             if (cur.kind() == TK_LPAREN && cur.ts->d_match && sp < 15) {
                 const uint32_t* dm = cur.ts->d_match;
                 uint32_t outer_rp = __ldg(dm + cur.pos);
+#ifdef GPUCC_PARSE_BC
+                parse_bc(0x4400000000000000ULL | ((uint64_t)outer_rp & 0x00ffffffffffffffULL));
+#endif
                 if (outer_rp != UINT32_MAX && outer_rp < cur.end && outer_rp > cur.pos + 1u) {
                     uint8_t ka = (outer_rp + 1u < cur.end) ? __ldg(cur.kinds + outer_rp + 1u) : TK_EOF;
                     if (ka != TK_LBRACK && ka != TK_DOT && ka != TK_ARROW && ka != TK_LPAREN &&
@@ -4760,6 +4766,9 @@ struct FuncCompilerT {
                             in_s++; in_e--;
                         }
                         uint8_t ik = __ldg(cur.kinds + in_s);
+#ifdef GPUCC_PARSE_BC
+                        parse_bc(0x4500000000000000ULL | ((uint64_t)ik & 0x00ffffffffffffffULL));
+#endif
                         bool def_expr = (ik == TK_LPAREN || ik == TK_INT || ik == TK_CHAR || ik == TK_MINUS ||
                                          ik == TK_PLUS || ik == TK_TILDE || ik == TK_BANG || ik == TK_STAR || ik == TK_AMP);
                         if (!def_expr && ik == TK_IDENT) {
@@ -4778,6 +4787,9 @@ struct FuncCompilerT {
                     }
                 }
             }
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4600000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             lhs = gen_unary(depth + 1);
             cur_is_imm = false;
             has_runtime_lhs = true;
