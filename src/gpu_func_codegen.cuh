@@ -469,6 +469,9 @@ struct FuncCompilerT {
             lv.known_sym_id = known_sym_id;
             lv.enum_val     = eval;
             local_hash_ptr[b] = (int16_t)idx;
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x2000000000000000ULL | ((uint64_t)idx & 0x00ffffffffffffffULL));
+#endif
         }
     }
 
@@ -2741,7 +2744,13 @@ struct FuncCompilerT {
             }
             cur.pos++;
 
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x2100000000000000ULL | ((uint64_t)(cur.pos - 1u) & 0x00ffffffffffffffULL));
+#endif
             int32_t li = find_local(h, nm, nl);
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x2200000000000000ULL | ((uint64_t)(li + 1) & 0x00ffffffffffffffULL));
+#endif
             if (li >= 0) {
                 const LocalVar& lv = sc->locals[li];
                 if (lv.kind == 3) { // local enumval
@@ -2764,7 +2773,13 @@ struct FuncCompilerT {
                     uint32_t lsz = env->types[lv.type_id].size ? env->types[lv.type_id].size : 8;
                     a.lea(RAX, RBP, lv.rbp_off, lsz);
                 } else {
+#ifdef GPUCC_PARSE_BC
+                    parse_bc(0x2300000000000000ULL | ((uint64_t)(uint32_t)li & 0x00ffffffffffffffULL));
+#endif
                     emit_load(lv.type_id, RBP, lv.rbp_off);
+#ifdef GPUCC_PARSE_BC
+                    parse_bc(0x2400000000000000ULL | ((uint64_t)(uint32_t)li & 0x00ffffffffffffffULL));
+#endif
                 }
                 return {lv.type_id, true, 0, 0};
             }
