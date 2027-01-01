@@ -67,3 +67,13 @@ if [[ -e "$tmp/injected.o" ]]; then
     exit 1
 fi
 echo "injected_gpu object=freshness-check=absent"
+
+printf 'STALE OBJECT SENTINEL\n' >"$tmp/partial.o"
+expect_rc 1 partial_write env GPUCC_TEST_INJECT_PARTIAL_WRITE_FAILURE=1 \
+    "$GPUCC" -c "$tmp/ok.c" -o "$tmp/partial.o"
+if [[ -e "$tmp/partial.o" ]]; then
+    echo "partial_write: partial object survived failed write" >&2
+    ls -l "$tmp/partial.o" >&2 || true
+    exit 1
+fi
+echo "partial_write object=freshness-check=absent"
