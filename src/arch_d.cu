@@ -4062,6 +4062,28 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         g_cc_sp_hits = 0u;
     }
 #endif
+    // Private-segment headroom for the recursive expression parser.
+    //
+    // k_arch_d_parse_to_ir calls gen_stmt -> gen_expr -> gen_assign -> gen_cond ->
+    // gen_binop -> gen_unary -> gen_postfix -> gen_primary -> ... which is mutually
+    // recursive (gen_primary_builtin re-enters gen_assign for a va_arg operand).
+    // LLVM's private_segment_fixed_size comes from an acyclic walk of the call
+    // graph, so it reports 88968 bytes for a chain that actually needs more:
+    // rocgdb puts the live frame at private_lane#0x1e838 (~125 KB) when it faults.
+    // The wave then walks off the end of its per-workitem scratch and the dispatch
+    // dies with a memory fault (faulting addresses land just past the allocation,
+    // which is why they are page-aligned and differ per build).
+    //
+    // Reserving the difference here grows the kernel's own frame, which is what the
+    // runtime uses to size each wave's private allocation, so the deepest legal
+    // parse now fits. 32 KB covers the observed ~36 KB shortfall with slack;
+    // group_seg_size (5072) is unaffected.
+    {
+        constexpr uint32_t kParseStackHeadroom = 32768u;
+        volatile uint8_t kpad[kParseStackHeadroom];
+        kpad[lane & (kParseStackHeadroom - 1u)] = (uint8_t)wid;
+        kpad[(kParseStackHeadroom - 1u) - (lane & 15u)] = (uint8_t)lane;
+    }
     // Diagnostic: exclude inactive workers before scratch initialization.
     if (debug_phase1_jid != UINT32_MAX && wid != 0u)
         return;
