@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Minimal regression for discarded va_arg expressions inside loop bodies.
+# Compare the same while loop with a discarded or assigned va_arg result.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-out="logs/vaarg-loop-discard-min-$stamp"
-mkdir -p "$out"
+mkdir -p logs || exit 2
+out=$(mktemp -d "logs/vaarg-while-pair-$stamp.XXXXXX") || exit 2
 manifest="$out/manifest.txt"
-bin=./build/gpucc-gfx900
+bin=${GPUCC_BIN:-./build/gpucc-gfx900}
 
 {
     printf 'started_utc=%s\n' "$stamp"
@@ -31,16 +31,7 @@ if [[ ! -x "$bin" ]]; then
     exit 2
 fi
 
-cat >"$out/01-plain-loop.c" <<'EOF'
-int plain_loop(int n) {
-    int i = 0;
-    while (i < n) ++i;
-    return i;
-}
-int main(void) { return 0; }
-EOF
-
-cat >"$out/02-vaarg-discard-while.c" <<'EOF'
+cat >"$out/discard.c" <<'EOF'
 #include <stdarg.h>
 int vaarg_discard_while(int n, ...) {
     va_list ap;
@@ -56,55 +47,43 @@ int vaarg_discard_while(int n, ...) {
 int main(void) { return 0; }
 EOF
 
-cat >"$out/03-vaarg-discard-for.c" <<'EOF'
-#include <stdarg.h>
-int vaarg_discard_for(int n, ...) {
-    va_list ap;
-    va_start(ap, n);
-    for (int i = 0; i < n; ++i)
-        va_arg(ap, int);
-    va_end(ap);
-    return n;
-}
-int main(void) { return 0; }
-EOF
+# Keep the function name, surrounding statements and loop header identical.
+sed 's/^        va_arg(ap, int);$/        int value = va_arg(ap, int); (void)value;/' \
+    "$out/discard.c" >"$out/assigned.c" || exit 2
 
-cat >"$out/04-vaarg-after-loop.c" <<'EOF'
-#include <stdarg.h>
-int vaarg_after_loop(int n, ...) {
-    va_list ap;
-    va_start(ap, n);
-    for (int i = 0; i < n; ++i) { }
-    va_arg(ap, int);
-    va_end(ap);
-    return n;
-}
-int main(void) { return 0; }
-EOF
+if ! grep -aFq '[PARSE-JOB] begin' "$bin"; then
+    printf 'Binary lacks the serialized job diagnostic: %s\n' "$bin" | tee -a "$manifest"
+    exit 2
+fi
 
 fail=0
-for fixture in "$out"/0*.c; do
-    name=$(basename "$fixture" .c)
-    log="$out/$name.log"
-    env \
-        -u GPUCC_PARSE_DIRECT_JID \
-        -u GPUCC_PARSE_PHASE1_JID \
-        -u GPUCC_PARSE_SCHED_DEBUG \
-        -u GPUCC_PARSE_SINGLE_WORKER \
-        -u GPUCC_PARSE_SERIALIZE_FUNCS \
-        -u GPUCC_PARSE_SERIALIZE_BULK \
-        -u GPUCC_PARSE_BULK_WORKER \
-        -u GPUCC_PARSE_BULK_LIMIT \
-        -u GPUCC_PARSE_DISABLE_SOLO_QUEUE \
-        GPUCC_PARSE_JOB_DEBUG=1 \
-        GPUCC_TRACE=1 \
-        timeout 600s "$bin" "$fixture" -o "$out/$name.out" --profile >"$log" 2>&1
-    rc=$?
-    printf '%s exit=%s log=%s\n' "$name" "$rc" "$log" | tee -a "$manifest"
-    grep -E '\\[PARSE-JOB\\]|GPU ERROR|private_seg_size|Code=' "$log" || true
-    if [[ "$rc" -ne 0 ]]; then fail=1; fi
+for round in 1 2 3 4; do
+    cases=(discard assigned)
+    if ((round % 2 == 0)); then cases=(assigned discard); fi
+    for name in "${cases[@]}"; do
+        prefix="$out/$round-$name"
+        env \
+            -u GPUCC_PARSE_DIRECT_JID \
+            -u GPUCC_PARSE_PHASE1_JID \
+            -u GPUCC_PARSE_SCHED_DEBUG \
+            -u GPUCC_PARSE_SINGLE_WORKER \
+            -u GPUCC_PARSE_SERIALIZE_FUNCS \
+            -u GPUCC_PARSE_SERIALIZE_BULK \
+            -u GPUCC_PARSE_BULK_WORKER \
+            -u GPUCC_PARSE_BULK_LIMIT \
+            -u GPUCC_PARSE_DISABLE_SOLO_QUEUE \
+            GPUCC_PARSE_JOB_DEBUG=1 \
+            GPUCC_TRACE=1 \
+            timeout 600s "$bin" "$out/$name.c" -o "$prefix.out" --profile >"$prefix.log" 2>&1
+        rc=$?
+        began=no
+        complete=no
+        if grep -E '^\[PARSE-JOB\] begin .* name=vaarg_discard_while ' "$prefix.log" >/dev/null; then began=yes; fi
+        if grep -Fq '[PARSE-JOB] serialized dispatch complete jobs=' "$prefix.log"; then complete=yes; fi
+        printf 'round=%s case=%s rc=%s target_began=%s serialized_complete=%s log=%s.log\n' \
+            "$round" "$name" "$rc" "$began" "$complete" "$prefix" | tee -a "$manifest"
+        if [[ $rc != 0 || $began != yes || $complete != yes || ! -s "$prefix.out" ]]; then fail=1; fi
+    done
 done
-
-printf 'expected_statuses=all:0\n' | tee -a "$manifest"
 printf 'Evidence: %s\n' "$out"
 exit "$fail"
