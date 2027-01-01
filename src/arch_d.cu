@@ -6335,7 +6335,29 @@ void gpu_run_backend_arch_d(
                         d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid);
                 }
                 GPU_CHECK(gpu_runtime::last_error());
-                GPU_CHECK(gpu_runtime::synchronize());
+                // Failure-path only diagnostic: if this launch faulted, print the base
+                // and byte size of every device pool so the reported faulting address
+                // can finally be attributed (open question #4 in the handoff). This is
+                // host-side and runs only AFTER the fault, so it cannot mask or perturb
+                // it -- unlike GPUCC_PARSE_DEBUG, which is known to mask the fault.
+                {
+                    const auto job_sync_err = gpu_runtime::synchronize();
+                    if (job_sync_err != gpu_runtime::success) {
+                        fprintf(stderr,
+                                "[PARSE-POOL] fault jid=%u ir_ops=%u ir_bytes=%zu scratch=%p scratch_bytes=%zu "
+                                "scratch_elem=%zu bump=%p meta=%p meta_bytes=%zu jobs=%p envs=%p ptr=%p "
+                                "vals_out=%p sm_heavy=%p ts_src=%p ts_kind=%p ts_off=%p ts_len=%p ts_val=%p\n",
+                                jid, (unsigned)IR_ARENA_CAP, (size_t)IR_ARENA_CAP * sizeof(IrOp),
+                                (void*)d_scratches, P.scratches.cap, sizeof(FuncScratch),
+                                (void*)d_bumps, (void*)d_meta, (size_t)total_funcs * sizeof(IrFuncMeta),
+                                (void*)d_jobs, (void*)d_envs, (void*)d_ptr,
+                                (void*)d_vals_out, (void*)d_sm_heavy,
+                                (void*)ts.d_src, (void*)ts.d_kind, (void*)ts.d_off,
+                                (void*)ts.d_len, (void*)ts.d_val);
+                        fflush(stderr);
+                        GPU_CHECK(job_sync_err);
+                    }
+                }
                 fprintf(stderr, "[PARSE-JOB] pass diag=%u jid=%u\n", diag_slot, jid);
                 fflush(stderr);
                 ++diag_slot;
