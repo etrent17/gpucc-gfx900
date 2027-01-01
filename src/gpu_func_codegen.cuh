@@ -3060,7 +3060,18 @@ struct FuncCompilerT {
 #endif
             cur.pos++; cur.match(TK_LPAREN);
             gen_assign(depth + 1); // ap pointer in RAX
+#ifdef GPUCC_VAARG_NO_PUSHPOP
+            // Diagnostic bisection only. va_arg is the ONLY builtin that emits
+            // push/pop, and the two peephole fusions in gpu_ir.cuh both require a
+            // POP to RCX, so va_arg's PUSH RAX / POP R10 survives to machine code
+            // unfused. Keep ap in R10 directly instead, so this arm emits no
+            // stack traffic at all. Nothing between here and the pop emits IR or
+            // writes R10/RAX (parse_type_name and match are token-level), so the
+            // value of ap is unchanged; set by hand, not a candidate fix.
+            a.mov_rr64(R10, RAX);
+#else
             a.push(RAX);
+#endif
             cur.match(TK_COMMA);
 #ifdef GPUCC_VAARG_SKIP_TYPENAME
             // Diagnostic bisection: consume the type-name tokens without resolving them.
@@ -3092,7 +3103,9 @@ struct FuncCompilerT {
                 vtid = 0u;
             }
             cur.match(TK_RPAREN);
+#ifndef GPUCC_VAARG_NO_PUSHPOP
             a.pop(R10); // ap pointer in R10
+#endif
 
             const TypeRec& vt = env->types[vtid];
             if (ty_is_float(vt)) {
