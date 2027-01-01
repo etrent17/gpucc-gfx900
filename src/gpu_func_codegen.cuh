@@ -3062,7 +3062,15 @@ struct FuncCompilerT {
             gen_assign(depth + 1); // ap pointer in RAX
             a.push(RAX);
             cur.match(TK_COMMA);
+#ifdef GPUCC_VAARG_SKIP_TYPENAME
+            // Diagnostic bisection: consume the type-name tokens without resolving them.
+            // Build with -DGPUCC_VAARG_SKIP_TYPENAME to test whether the resolver call is
+            // what triggers the illegal access; semantics are intentionally wrong here.
+            while (cur.pos < cur.end && cur.kind() != TK_RPAREN) cur.pos++;
+            uint32_t vtid = 0u;
+#else
             uint32_t vtid = parse_type_name(cur, *env, 0);
+#endif
 #ifdef GPUCC_PARSE_BC
             parse_bc(0x1100000000000000ULL | ((uint64_t)vtid & 0x00ffffffffffffffULL));
 #endif
