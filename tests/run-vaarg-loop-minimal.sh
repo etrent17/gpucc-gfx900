@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Minimal status oracle for the gfx900 va_arg-in-loop parser failure.
+# Isolate va_arg in a loop from va_arg immediately after each loop kind.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-out="logs/vaarg-loop-minimal-$stamp"
+out="logs/vaarg-loop-boundary-$stamp"
 mkdir -p "$out"
 bin=./build/gpucc-gfx900
 manifest="$out/manifest.txt"
@@ -23,9 +23,9 @@ int plain_loop(int n) {
 int main(void) { return 0; }
 EOF
 
-cat >"$out/02-vaarg-in-loop.c" <<'EOF'
+cat >"$out/02-vaarg-in-while.c" <<'EOF'
 #include <stdarg.h>
-int vaarg_in_loop(int n, ...) {
+int vaarg_in_while(int n, ...) {
     va_list ap;
     va_start(ap, n);
     int i = 0;
@@ -40,13 +40,26 @@ int vaarg_in_loop(int n, ...) {
 int main(void) { return 0; }
 EOF
 
-cat >"$out/03-vaarg-after-loop.c" <<'EOF'
+cat >"$out/03-vaarg-after-while.c" <<'EOF'
 #include <stdarg.h>
-int vaarg_after_loop(int n, ...) {
+int vaarg_after_while(int n, ...) {
     va_list ap;
     va_start(ap, n);
     int i = 0;
     while (i < n) ++i;
+    int value = va_arg(ap, int);
+    va_end(ap);
+    return value;
+}
+int main(void) { return 0; }
+EOF
+
+cat >"$out/04-vaarg-after-for.c" <<'EOF'
+#include <stdarg.h>
+int vaarg_after_for(int n, ...) {
+    va_list ap;
+    va_start(ap, n);
+    for (int i = 0; i < n; ++i) { }
     int value = va_arg(ap, int);
     va_end(ap);
     return value;
@@ -80,11 +93,11 @@ for fixture in "$out"/0*.c; do
     printf '%s exit=%s log=%s\n' "$name" "$rc" "$log" | tee -a "$manifest"
     grep -E '\[PARSE-JOB\]|GPU ERROR|private_seg_size|Code=' "$log" || true
     case "$name:$rc" in
-        01-plain-loop:0|02-vaarg-in-loop:1|03-vaarg-after-loop:0) ;;
+        01-plain-loop:0|02-vaarg-in-while:0|03-vaarg-after-while:1|04-vaarg-after-for:0) ;;
         *) status=1 ;;
     esac
 done
 
-printf 'expected_statuses=plain-loop:0 vaarg-in-loop:1 vaarg-after-loop:0\n' | tee -a "$manifest"
+printf 'expected_statuses=plain-loop:0 vaarg-in-while:0 vaarg-after-while:1 vaarg-after-for:0\n' | tee -a "$manifest"
 printf 'Evidence: %s\n' "$out"
 exit "$status"
