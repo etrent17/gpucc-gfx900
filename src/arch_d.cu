@@ -6120,6 +6120,16 @@ void gpu_run_backend_arch_d(
             int v = atoi(pj_env);
             if (v >= 0 && v < (int)total_funcs) debug_phase1_jid = (uint32_t)v;
         }
+        if (getenv("GPUCC_PARSE_DEBUG") != nullptr) {
+            // Host-side only: print every device buffer the parse kernel receives so a
+            // faulting address can be attributed to one allocation by subtraction.
+            // No device code changes, so codegen and frames are unperturbed.
+            fprintf(stderr, "[PARSE-PTR] ts_src=%p pch_src=%p vals_out=%p job_par_id=%p solo_ids=%p par_sched=%p def_static=%p par_ctrl=%p sm_heavy=%p heavy_armed=%p funcs=%u\n",
+                    (void*)ts.d_src, (void*)pch_ts.d_src, (void*)d_vals_out, (void*)d_job_par_id,
+                    (void*)d_solo_ids, (void*)d_par_sched, (void*)d_def_static, (void*)d_par_ctrl,
+                    (void*)d_sm_heavy, (void*)d_heavy_armed, total_funcs);
+            fflush(stderr);
+        }
         auto launch_parse = [&](uint32_t grid_n, uint32_t bdim, uint32_t phase, const uint32_t* fb_ptr, uint32_t n_fb) {
             if (grid_n == 0) return;
             uint32_t p_lpw = (phase == 1u) ? parse_lpw : 1u;
