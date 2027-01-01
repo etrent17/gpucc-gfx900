@@ -2694,8 +2694,14 @@ struct FuncCompilerT {
     }
 
     __device__ __noinline__ ExprVal gen_primary(int depth) {
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x4900000000000000ULL | ((uint64_t)(uint32_t)depth & 0x00ffffffffffffffULL));
+#endif
         if (depth > 128) return {TID_I32, false, 0, 0};
         uint8_t k = cur.kind();
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x4910000000000000ULL | ((uint64_t)k & 0x00ffffffffffffffULL));
+#endif
 
         if (k == TK_INT) {
             uint64_t val = cur.tok_val();
@@ -2731,9 +2737,15 @@ struct FuncCompilerT {
             return {tu_make_array(*env, TID_I8, slen, true), true, 0, 0};
         }
         if (k == TK_IDENT) {
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4920000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
             uint64_t h = cur.tok_val();
             const char* nm = cur.tok_str();
             uint32_t nl = cur.tok_len();
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x4930000000000000ULL | ((uint64_t)nl & 0x00ffffffffffffffULL));
+#endif
             // C99 __func__ / __FUNCTION__ / __PRETTY_FUNCTION__ (hash-filtered: 0 d_src reads for 99.9% of idents!)
             constexpr uint64_t H_FUNC   = decl_fnv1a_cstr("__func__");
             constexpr uint64_t H_FN     = decl_fnv1a_cstr("__FUNCTION__");
@@ -3402,6 +3414,10 @@ struct FuncCompilerT {
     }
 
     __device__ __noinline__ ExprVal gen_postfix(int depth) {
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x4800000000000000ULL | ((uint64_t)(uint32_t)depth & 0x00ffffffffffffffULL));
+        parse_bc(0x4810000000000000ULL | ((uint64_t)cur.kind() & 0x00ffffffffffffffULL));
+#endif
         // Arch E Fast-Path: direct stack-local scalar `i++` / `i--` (ZERO IR_LEA, ZERO PUSH/POP -> unblocks RegAlloc!)
         if (cur.kind() == TK_IDENT && (cur.kind(1) == TK_INC || cur.kind(1) == TK_DEC)) {
             int32_t li = find_local(cur.tok_val(), cur.tok_str(), cur.tok_len());
@@ -3476,7 +3492,13 @@ struct FuncCompilerT {
         uint32_t save_code = a.pos;
         uint32_t save_rel = a.num_relocs;
 
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x4820000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
         ExprVal v = gen_primary(depth + 1);
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x4830000000000000ULL | ((uint64_t)v.type_id & 0x00ffffffffffffffULL));
+#endif
 
         while (cur.pos < cur.end) {
             uint8_t k = cur.kind();
