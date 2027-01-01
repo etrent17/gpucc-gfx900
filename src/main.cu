@@ -18,6 +18,13 @@
 #include <sys/wait.h>
 #include <errno.h>
 
+static size_t parse_stack_limit_bytes() {
+    const char* env_stack = getenv("GPUCC_PARSE_STACK_SIZE");
+    if (!env_stack || !env_stack[0]) return 49152u;
+    int requested = atoi(env_stack);
+    return (requested >= 1024 && requested <= 1048576) ? (size_t)requested : 49152u;
+}
+
 static std::string resolve_builtin_inc() {
     if (const char* env_inc = getenv("GPUCC_INCLUDE_DIR")) {
         if (env_inc[0] && std::filesystem::is_directory(env_inc)) return env_inc;
@@ -222,7 +229,7 @@ struct DaemonState {
 
     void init_once() {
         CUDA_CHECK(hipFree(nullptr));
-        CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, 49152));
+        CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, parse_stack_limit_bytes()));
         (void)gpu_dev_info();
         bool high_vram = (gpu_dev_info().vram_bytes >= (20ULL << 30));
         h_pinned_cap = high_vram ? (160ULL * 1024 * 1024) : (64ULL * 1024 * 1024);
@@ -387,7 +394,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     if (!daemon) {
         cuda_init_thr = std::thread([]() {
             CUDA_CHECK(hipFree(nullptr));
-            CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, 49152));
+            CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, parse_stack_limit_bytes()));
             (void)gpu_dev_info();
         });
     }
