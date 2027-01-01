@@ -122,7 +122,7 @@ for fixture in "$out"/0*.c; do
         timeout 600s "$bin" "$fixture" -o "$out/$name.out" --profile >"$log" 2>&1
     rc=$?
     printf '%s exit=%s log=%s\n' "$name" "$rc" "$log" | tee -a "$manifest"
-    grep -E '\[PARSE-JOB\]|\[PARSE-BC\]|GPU ERROR|private_seg_size|Code=' "$log" || true
+    grep -E '\[PARSE-JOB\]|\[PARSE-BC\]|stack_requested|GPU ERROR|private_seg_size|Code=' "$log" || true
     if [[ "$rc" -ne 0 ]]; then fail=1; fi
 done
 
@@ -147,7 +147,7 @@ for stack_bytes in 49152 65536 98304; do
         timeout 600s "$bin" "$out/09-root-void-cast.c" -o "$out/$name.out" --profile >"$log" 2>&1
     rc=$?
     printf '%s stack_bytes=%s exit=%s log=%s\n' "$name" "$stack_bytes" "$rc" "$log" | tee -a "$manifest"
-    grep -E '\[PARSE-BC\]|GPU ERROR|private_seg_size|Code=' "$log" || true
+    grep -E '\[PARSE-BC\]|stack_requested|GPU ERROR|private_seg_size|Code=' "$log" || true
 done
 
 printf 'Evidence: %s\n' "$out"
