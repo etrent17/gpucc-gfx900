@@ -78,7 +78,7 @@ for fixture in "$out"/0*.c; do
         timeout 600s "$bin" "$fixture" -o "$out/$name.out" --profile >"$log" 2>&1
     rc=$?
     printf '%s exit=%s log=%s\n' "$name" "$rc" "$log" | tee -a "$manifest"
-    grep -E '\\[PARSE-JOB\\]|GPU ERROR|private_seg_size|Code=' "$log" || true
+    grep -E '\[PARSE-JOB\]|GPU ERROR|private_seg_size|Code=' "$log" || true
     case "$name:$rc" in
         01-plain-loop:0|02-vaarg-in-loop:1|03-vaarg-after-loop:0) ;;
         *) status=1 ;;
