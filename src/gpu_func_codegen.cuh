@@ -7,6 +7,24 @@
 extern __device__ void parse_bc(uint64_t rec);
 #endif
 
+// Diagnostic only (GPUCC_STACK_PROBE): record how deep the parser's private
+// stack actually goes, so it can be compared against the kernel's declared
+// private_seg_size (88968 bytes for the gfx900 parse kernel). The address of a
+// local is a valid proxy for the wave's stack pointer at that call depth.
+#ifdef GPUCC_STACK_PROBE
+__device__ unsigned long long g_cc_sp_base = 0ull;
+__device__ unsigned long long g_cc_sp_min  = 0xFFFFFFFFFFFFFFFFull;
+__device__ unsigned int       g_cc_sp_hits = 0u;
+#define GPUCC_SP_SAMPLE() do {                                                     \
+        int _sp_probe_local;                                                       \
+        unsigned long long _sp_a = (unsigned long long)(uintptr_t)&_sp_probe_local; \
+        atomicMin(&g_cc_sp_min, _sp_a);                                            \
+        atomicAdd(&g_cc_sp_hits, 1u);                                              \
+    } while (0)
+#else
+#define GPUCC_SP_SAMPLE() do { } while (0)
+#endif
+
 // ============================================================
 // Arch C: Massively Parallel Function-Per-Thread C99 Compiler
 // (Direct Single-Pass C99 Parser -> x86-64 SysV AMD64 Machine Code)
@@ -2918,7 +2936,10 @@ struct FuncCompilerT {
             return v;
         }
 
-        // Cold compiler builtins -> separated into __noinline__ helper so gen_primary fits in L1 I-cache!
+        // va_arg re-enters the expression parser for its va_list operand, so it gets its
+        // own small frame instead of the shared (large) builtin frame. Every other
+        // builtin stays in the shared helper so gen_primary fits in L1 I-cache.
+        if (k == TK_BUILTIN_VA_ARG) return gen_va_arg_builtin(depth);
         return gen_primary_builtin(k, depth);
     }
 
@@ -3001,7 +3022,106 @@ struct FuncCompilerT {
         return false;
     }
 
+    // ---- va_arg -------------------------------------------------------------
+    // Kept in its own __noinline__ frame, and dispatched straight from
+    // gen_primary, because it is the only builtin that re-enters the expression
+    // parser (for the va_list operand). On gfx900 the parse kernel of this
+    // compiler runs on a fixed private (scratch) segment, and the deepest chain
+    // gen_stmt -> gen_expr -> gen_assign -> gen_cond -> gen_binop -> gen_unary ->
+    // gen_postfix -> gen_primary -> <builtin> already sits at the edge of that
+    // budget: carrying the large shared builtin frame (gen_primary_builtin) plus
+    // a full gen_assign recursion for a plain `ap` operand pushed it over and the
+    // wave took a memory fault. This specialization both drops the shared frame
+    // from the deepest path and resolves the common plain-local `ap` inline.
+    __device__ __noinline__ ExprVal gen_va_arg_builtin(int depth) {
+        cur.pos++; cur.match(TK_LPAREN);
+        // Fast path: `va_arg(ap, T)` almost always takes a plain stack-local
+        // va_list. Emit exactly what gen_primary's array / aggregate / va_list
+        // local branch emits, without the gen_assign -> ... -> gen_primary chain.
+        if (cur.kind() == TK_IDENT && cur.kind(1) == TK_COMMA) {
+            int32_t li_fast = find_local(cur.tok_val(), cur.tok_str(), cur.tok_len());
+            if (li_fast >= 0 && sc->locals[li_fast].kind == 0) {
+                const LocalVar& lv_ap = sc->locals[li_fast];
+                uint8_t ltk = env->types[lv_ap.type_id].kind;
+                if (ltk == TY_ARRAY || ltk == TY_VA_LIST || ty_is_agg(env->types[lv_ap.type_id])) {
+                    uint32_t lsz = env->types[lv_ap.type_id].size ? env->types[lv_ap.type_id].size : 8;
+                    a.lea(RAX, RBP, lv_ap.rbp_off, lsz);
+                    cur.pos++;
+                } else {
+                    gen_assign(depth + 1);
+                }
+            } else {
+                gen_assign(depth + 1);
+            }
+        } else {
+            gen_assign(depth + 1);
+        }
+        a.push(RAX);
+        cur.match(TK_COMMA);
+        // Local typedefs must be visible here: every other parse_type_name call
+        // site passes a LocalTypedefTable, and is_type_start() gates its
+        // local-typedef lookup on it.
+        LocalTypedefTable lt_va = get_ltabs();
+        uint32_t vtid = parse_type_name(cur, *env, 0, &lt_va);
+        if (vtid >= env->max_types) {
+            err_code = -97; // va_arg: type id outside env->types[]
+            if (env->max_types == 0u) return {TID_I32, false, 0, 0};
+            vtid = 0u;
+        }
+        cur.match(TK_RPAREN);
+        a.pop(R10); // ap pointer in R10
+
+        const TypeRec& vt = env->types[vtid];
+        if (ty_is_float(vt)) {
+            // fp_offset ([R10+4]) <= 160 selects the register save area
+            a.mov_rm32(RCX, R10, 4);
+            a.cmp_ri32(RCX, 160);
+            uint32_t j_ovf = a.jcc_rel32(CC_A);
+            a.mov_rm64(R11, R10, 16); // reg_save_area
+            a.add_rr64(R11, RCX);
+            a.add_ri64(RCX, 16);
+            a.mov_mr32(R10, 4, RCX);
+            uint32_t j_load = a.jmp_rel32();
+            a.patch_branch(j_ovf, a.pos);
+            a.mov_rm64(RDX, R10, 8);  // overflow_arg_area
+            a.lea(RCX, RDX, 8);
+            a.mov_mr64(R10, 8, RCX);
+            a.patch_branch(j_load, a.pos);
+            emit_load(vtid, R11, 0);
+        } else if (!ty_is_agg(vt)) {
+            // gp_offset ([R10+0]) <= 40 selects the register save area
+            a.mov_rm32(RCX, R10, 0);
+            a.cmp_ri32(RCX, 40);
+            uint32_t j_ovf = a.jcc_rel32(CC_A);
+            a.mov_rm64(R11, R10, 16); // reg_save_area
+            a.add_rr64(R11, RCX);
+            a.add_ri64(RCX, 8);
+            a.mov_mr32(R10, 0, RCX);
+            uint32_t j_load = a.jmp_rel32();
+            a.patch_branch(j_ovf, a.pos);
+            a.mov_rm64(RDX, R10, 8);
+            a.lea(RCX, RDX, 8);
+            a.mov_mr64(R10, 8, RCX);
+            a.patch_branch(j_load, a.pos);
+            emit_load(vtid, R11, 0);
+        } else {
+            // Aggregate via overflow_arg_area (rounded to 8B)
+            uint32_t step = (vt.size + 7u) & ~7u;
+            a.mov_rm64(RAX, R10, 8);
+            a.lea(RCX, RAX, (int32_t)step);
+            a.mov_mr64(R10, 8, RCX);
+        }
+        return {vtid, false, 0, 0};
+    }
+
     __device__ __noinline__ ExprVal gen_primary_builtin(uint8_t k, int depth) {
+#ifdef GPUCC_STACK_PAD_FN
+        // Diagnostic: inflate this frame to test whether the kernel's private
+        // stack headroom (private_seg_size) is what the va_arg arm exhausts.
+        volatile uint8_t sp_pad[GPUCC_STACK_PAD_FN];
+        sp_pad[0] = (uint8_t)depth;
+        sp_pad[GPUCC_STACK_PAD_FN - 1] = (uint8_t)k;
+#endif
         // ---- Compiler Builtins (va_start, va_arg, va_end, va_copy, offsetof, expect, bswap, clz, ctz, popcount) ----
         if (k == TK_BUILTIN_VA_START) {
 #ifdef GPUCC_PARSE_BC
@@ -3056,100 +3176,8 @@ struct FuncCompilerT {
             return {TID_VOID, false, 0, 0};
         }
         if (k == TK_BUILTIN_VA_ARG) {
-#ifdef GPUCC_PARSE_BC
-            parse_bc(0x1100000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
-#endif
-            cur.pos++; cur.match(TK_LPAREN);
-            gen_assign(depth + 1); // ap pointer in RAX
-#ifdef GPUCC_VAARG_NO_PUSHPOP
-            // Diagnostic bisection only. va_arg is the ONLY builtin that emits
-            // push/pop, and the two peephole fusions in gpu_ir.cuh both require a
-            // POP to RCX, so va_arg's PUSH RAX / POP R10 survives to machine code
-            // unfused. Keep ap in R10 directly instead, so this arm emits no
-            // stack traffic at all. Nothing between here and the pop emits IR or
-            // writes R10/RAX (parse_type_name and match are token-level), so the
-            // value of ap is unchanged; set by hand, not a candidate fix.
-            a.mov_rr64(R10, RAX);
-#else
-            a.push(RAX);
-#endif
-            cur.match(TK_COMMA);
-#ifdef GPUCC_VAARG_SKIP_TYPENAME
-            // Diagnostic bisection: consume the type-name tokens without resolving them.
-            // Build with -DGPUCC_VAARG_SKIP_TYPENAME to test whether the resolver call is
-            // what triggers the illegal access; semantics are intentionally wrong here.
-            while (cur.pos < cur.end && cur.kind() != TK_RPAREN) cur.pos++;
-            uint32_t vtid = 0u;
-#else
-            // Local typedefs must be visible here. Every other parse_type_name
-            // call site in this file passes a LocalTypedefTable; this one passed
-            // none, so `va_arg(ap, local_typedef)` fell through is_type_start()'s
-            // ltabs-gated lookup and mis-resolved the name. Keyword types
-            // (int, double, ...) never consult ltabs, so this is a no-op for the
-            // crash reproducers and cannot mask the parser fault.
-            LocalTypedefTable lt_va = get_ltabs();
-            uint32_t vtid = parse_type_name(cur, *env, 0, &lt_va);
-#endif
-#ifdef GPUCC_PARSE_BC
-            parse_bc(0x1100000000000000ULL | ((uint64_t)vtid & 0x00ffffffffffffffULL));
-#endif
-            // A resolved type id must index env->types[]. An out-of-range id here
-            // dereferences past the table at a fixed offset (vtid * sizeof(TypeRec)),
-            // which on gfx900 shows up as an illegal memory access in
-            // k_arch_d_parse_to_ir with a constant low fault offset. Mark the job bad
-            // and index safely instead, so the failure is reported rather than raised.
-            if (vtid >= env->max_types) {
-                err_code = -97; // va_arg: type id outside env->types[]
-                if (env->max_types == 0u) return {TID_I32, false, 0, 0};
-                vtid = 0u;
-            }
-            cur.match(TK_RPAREN);
-#ifndef GPUCC_VAARG_NO_PUSHPOP
-            a.pop(R10); // ap pointer in R10
-#endif
-
-            const TypeRec& vt = env->types[vtid];
-            if (ty_is_float(vt)) {
-                // Check fp_offset ([R10+4]) <= 160
-                a.mov_rm32(RCX, R10, 4);
-                a.cmp_ri32(RCX, 160);
-                uint32_t j_ovf = a.jcc_rel32(CC_A);
-                a.mov_rm64(R11, R10, 16); // reg_save_area -> R11 (load addr)
-                a.add_rr64(R11, RCX);
-                a.add_ri64(RCX, 16);
-                a.mov_mr32(R10, 4, RCX);
-                uint32_t j_load = a.jmp_rel32();
-                a.patch_branch(j_ovf, a.pos);
-                a.mov_rm64(RDX, R10, 8);  // overflow_arg_area
-                a.lea(RCX, RDX, 8);
-                a.mov_mr64(R10, 8, RCX);
-                a.patch_branch(j_load, a.pos);
-                emit_load(vtid, R11, 0);
-            } else if (!ty_is_agg(vt)) {
-                // Integer/pointer: check gp_offset ([R10+0]) <= 40
-                a.mov_rm32(RCX, R10, 0);
-                a.cmp_ri32(RCX, 40);
-                uint32_t j_ovf = a.jcc_rel32(CC_A);
-                a.mov_rm64(R11, R10, 16); // reg_save_area -> R11 (load addr)
-                a.add_rr64(R11, RCX);
-                a.add_ri64(RCX, 8);
-                a.mov_mr32(R10, 0, RCX);
-                uint32_t j_load = a.jmp_rel32();
-                a.patch_branch(j_ovf, a.pos);
-                a.mov_rm64(RDX, R10, 8);
-                a.lea(RCX, RDX, 8);
-                a.mov_mr64(R10, 8, RCX);
-                a.patch_branch(j_load, a.pos);
-                emit_load(vtid, R11, 0);
-            } else {
-                // Aggregate via overflow_arg_area (rounded to 8B)
-                uint32_t step = (vt.size + 7u) & ~7u;
-                a.mov_rm64(RAX, R10, 8);
-                a.lea(RCX, RAX, (int32_t)step);
-                a.mov_mr64(R10, 8, RCX);
-            }
-            last_was_va_arg = true;
-            return {vtid, false, 0, 0};
+            // See gen_va_arg_builtin: reached only if a caller bypasses gen_primary.
+            return gen_va_arg_builtin(depth);
         }
         if (k == TK_BUILTIN_OFFSETOF) {
             cur.pos++;
@@ -3454,6 +3482,7 @@ struct FuncCompilerT {
     }
 
     __device__ __noinline__ ExprVal gen_postfix(int depth) {
+        GPUCC_SP_SAMPLE();
 #ifdef GPUCC_PARSE_BC
         parse_bc(0x4800000000000000ULL | ((uint64_t)(uint32_t)depth & 0x00ffffffffffffffULL));
         parse_bc(0x4810000000000000ULL | ((uint64_t)cur.kind() & 0x00ffffffffffffffULL));
@@ -5238,6 +5267,7 @@ struct FuncCompilerT {
     }
 
     __device__ __noinline__ ExprVal gen_assign(int depth) {
+        GPUCC_SP_SAMPLE();
         // Arch E Fast-Path: direct stack-local scalar assignment `x = rhs` / `(x) = rhs` / `x op= rhs` / `(x) op= rhs`!
         // Zero rewind, zero IR_LEA [RBP+slot], zero outer PUSH/POP -> unlocks RegAlloc for EVERY local!
         {
