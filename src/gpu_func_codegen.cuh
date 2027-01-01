@@ -3069,7 +3069,14 @@ struct FuncCompilerT {
             while (cur.pos < cur.end && cur.kind() != TK_RPAREN) cur.pos++;
             uint32_t vtid = 0u;
 #else
-            uint32_t vtid = parse_type_name(cur, *env, 0);
+            // Local typedefs must be visible here. Every other parse_type_name
+            // call site in this file passes a LocalTypedefTable; this one passed
+            // none, so `va_arg(ap, local_typedef)` fell through is_type_start()'s
+            // ltabs-gated lookup and mis-resolved the name. Keyword types
+            // (int, double, ...) never consult ltabs, so this is a no-op for the
+            // crash reproducers and cannot mask the parser fault.
+            LocalTypedefTable lt_va = get_ltabs();
+            uint32_t vtid = parse_type_name(cur, *env, 0, &lt_va);
 #endif
 #ifdef GPUCC_PARSE_BC
             parse_bc(0x1100000000000000ULL | ((uint64_t)vtid & 0x00ffffffffffffffULL));
