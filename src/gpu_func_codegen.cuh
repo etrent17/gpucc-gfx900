@@ -3066,6 +3066,16 @@ struct FuncCompilerT {
 #ifdef GPUCC_PARSE_BC
             parse_bc(0x1100000000000000ULL | ((uint64_t)vtid & 0x00ffffffffffffffULL));
 #endif
+            // A resolved type id must index env->types[]. An out-of-range id here
+            // dereferences past the table at a fixed offset (vtid * sizeof(TypeRec)),
+            // which on gfx900 shows up as an illegal memory access in
+            // k_arch_d_parse_to_ir with a constant low fault offset. Mark the job bad
+            // and index safely instead, so the failure is reported rather than raised.
+            if (vtid >= env->max_types) {
+                err_code = -97; // va_arg: type id outside env->types[]
+                if (env->max_types == 0u) return {TID_I32, false, 0, 0};
+                vtid = 0u;
+            }
             cur.match(TK_RPAREN);
             a.pop(R10); // ap pointer in R10
 
