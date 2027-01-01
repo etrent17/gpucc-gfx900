@@ -108,6 +108,7 @@ inline bool write_gnu_ar_archive(
 }
 
 struct CompiledObjResult {
+    bool compile_ok = true;
     std::vector<uint8_t> elf_buf;
     uint8_t* pinned_buf = nullptr;   // optional caller-owned cudaMallocHost buffer!
     size_t   pinned_cap = 0;

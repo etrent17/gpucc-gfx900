@@ -318,6 +318,14 @@ static void write_all_parallel(const WriteJob& j, bool& err) {
         if (fd < 0) { fprintf(stderr, "gpucc: failed to write %s\n", j.sink.paths[i].c_str()); return false; }
         const uint8_t* p = j.base_ptr + j.tu_off[i];
         size_t sz = j.tu_size[i], done = 0;
+        if (getenv("GPUCC_TEST_INJECT_PARTIAL_WRITE_FAILURE") && sz > 1) {
+            size_t prefix = sz / 2;
+            ssize_t w = ::write(fd, p, prefix);
+            ::close(fd);
+            fprintf(stderr, "gpucc: injected object write failure after %zd/%zu bytes\n",
+                    w, prefix);
+            return false;
+        }
         while (done < sz) {
             ssize_t w = ::write(fd, p + done, sz - done);
             if (w <= 0) { ::close(fd); return false; }
@@ -375,6 +383,27 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
             std::filesystem::create_directories(opt.out_dir, ec);
             out_dir_fd = ::open(opt.out_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         }
+    }
+
+    // Remove outputs from an earlier invocation before any GPU work begins. A cold-start
+    // GPU runtime error can terminate the process inside GPU_CHECK, before run_compile's
+    // normal return path gets a chance to clean up. Never leave an old object looking like
+    // the result of this invocation.
+    if (opt.emit_archive.empty()) {
+        if (opt.out_dir.empty() && !opt.out_file.empty()) {
+            (void)::unlink(opt.out_file.c_str());
+        } else if (!opt.out_dir.empty()) {
+            std::unordered_map<std::string, int> out_stem_counts;
+            for (const auto& p : opt.inputs) out_stem_counts[fast_stem(p)]++;
+            for (uint32_t i = 0; i < opt.inputs.size(); i++) {
+                std::string full, rel;
+                make_obj_names(opt.inputs[i], opt.out_dir, i,
+                               out_stem_counts[fast_stem(opt.inputs[i])] > 1, full, rel);
+                (void)::unlink(full.c_str());
+            }
+        }
+    } else {
+        (void)::unlink(opt.emit_archive.c_str());
     }
 
     // Detect duplicate basenames across inputs (fast string scan — zero std::filesystem!)
@@ -559,6 +588,10 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
                            all_out_paths[pos], all_rel_names[pos]);
         }
     }
+    auto remove_failed_outputs = [&]() {
+        for (const auto& p : all_out_paths) (void)::unlink(p.c_str());
+        if (!opt.emit_archive.empty()) (void)::unlink(opt.emit_archive.c_str());
+    };
 
     // Background --outdir 0-byte Pre-Creator:
     // On overlayfs/ext4, O_CREAT+O_TRUNC for 1,891 files takes ~120ms serially on dir inode lock,
@@ -813,6 +846,17 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
             this_join_ms = std::chrono::duration<double, std::milli>(twj1 - twj0).count();
             async_wait_ms += this_join_ms;
         }
+        // Deliberate failure injection for the cold-start exit/output regression test.
+        // It is placed after GPU work and before any wave output is published.
+        if (getenv("GPUCC_TEST_INJECT_GPU_FAILURE") || !obj_out.compile_ok) {
+            if (getenv("GPUCC_TEST_INJECT_GPU_FAILURE"))
+                fprintf(stderr, "gpucc: injected GPU compile failure\n");
+            remove_failed_outputs();
+            precreator.join_all();
+            join_bg_pin();
+            if (out_dir_fd >= 0) ::close(out_dir_fd);
+            return 1;
+        }
         if (do_trace) {
             double h2d_ms = std::chrono::duration<double, std::milli>(tw_s1 - tw_s0).count();
             double fe_w   = std::chrono::duration<double, std::milli>(tw_s2 - tw_s1).count();
@@ -846,6 +890,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
                 });
             } else {
                 if (!fn(sink, append_ar)) {
+                    remove_failed_outputs();
                     precreator.join_all();
                     join_bg_pin();
                     if (out_dir_fd >= 0) ::close(out_dir_fd);
@@ -875,6 +920,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
                 bool e1 = false;
                 write_all_parallel(job, e1);
                 if (e1) {
+                    remove_failed_outputs();
                     precreator.join_all();
                     join_bg_pin();
                     if (out_dir_fd >= 0) ::close(out_dir_fd);
@@ -913,6 +959,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     if (out_dir_fd >= 0) ::close(out_dir_fd);
     tot.host_write_ms += async_wait_ms;
     if (writer_err) {
+        remove_failed_outputs();
         join_bg_pin();
         return 1;
     }

@@ -6345,6 +6345,57 @@ void gpu_run_backend_arch_d(
     // ========================================================
     // Kernel D4: Parallel GPU ELF64 `.o` Construction
     // ========================================================
+    // Collect frontend and per-function diagnostics before ELF construction repurposes
+    // FuncJob fields for relocation offsets. A malformed TU must not publish an object.
+    std::vector<TuDesc> h_tus_status(num_tus);
+    CUDA_CHECK(cudaMemcpy(h_tus_status.data(), d_tus, sizeof(TuDesc) * num_tus, cudaMemcpyDeviceToHost));
+    std::vector<uint8_t> h_token_kinds(ts.total_tokens);
+    if (!h_token_kinds.empty())
+        CUDA_CHECK(cudaMemcpy(h_token_kinds.data(), ts.d_kind, h_token_kinds.size(), cudaMemcpyDeviceToHost));
+    for (uint32_t t = 0; t < num_tus; t++) {
+        const TuDesc& td = h_tus_status[t];
+        if (td.error_code != 0) {
+            fprintf(stderr, "gpucc: translation unit %u failed (error=%d line=%u)\n",
+                    t, td.error_code, td.error_line);
+            out.compile_ok = false;
+        }
+        // The current declaration/body parser does not publish a syntax diagnostic for
+        // unmatched delimiters. Catch those malformed translation units before ELF emit.
+        std::vector<uint8_t> delimiter_stack;
+        bool bad_delimiters = false;
+        for (uint32_t k = 0; k < td.tok_count && td.tok_start + k < h_token_kinds.size(); k++) {
+            uint8_t tk = h_token_kinds[td.tok_start + k];
+            uint8_t close = 0;
+            if (tk == TK_LPAREN) close = TK_RPAREN;
+            else if (tk == TK_LBRACK) close = TK_RBRACK;
+            else if (tk == TK_LBRACE) close = TK_RBRACE;
+            if (close) {
+                delimiter_stack.push_back(close);
+            } else if (tk == TK_RPAREN || tk == TK_RBRACK || tk == TK_RBRACE) {
+                if (delimiter_stack.empty() || delimiter_stack.back() != tk) {
+                    bad_delimiters = true;
+                    break;
+                }
+                delimiter_stack.pop_back();
+            }
+        }
+        if (bad_delimiters || !delimiter_stack.empty()) {
+            fprintf(stderr, "gpucc: translation unit %u has unmatched delimiters\n", t);
+            out.compile_ok = false;
+        }
+        if (td.func_count > 0) {
+            std::vector<FuncJob> h_jobs_status(td.func_count);
+            CUDA_CHECK(cudaMemcpy(h_jobs_status.data(), d_jobs + td.func_start,
+                                  sizeof(FuncJob) * td.func_count, cudaMemcpyDeviceToHost));
+            for (uint32_t j = 0; j < td.func_count; j++) {
+                if (h_jobs_status[j].error_code != 0) {
+                    fprintf(stderr, "gpucc: translation unit %u function %u failed (error=%d)\n",
+                            t, j, h_jobs_status[j].error_code);
+                    out.compile_ok = false;
+                }
+            }
+        }
+    }
     ElfOutputDesc* d_elf_out  = P.elf_out.ensure<ElfOutputDesc>(num_tus);
     uint32_t*      d_elf_szs  = P.elf_szs.ensure<uint32_t>(num_tus + 1);
     uint32_t*      d_elf_offs = P.elf_offs.ensure<uint32_t>(num_tus + 1);

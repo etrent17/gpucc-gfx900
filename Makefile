@@ -44,6 +44,10 @@ kernel-test:
 runtime-extended-test:
 	$(MAKE) -f tests/gpu-runtime.mk runtime-extended-test BACKEND=$(BACKEND) GPU_ARCH=$(GPU_ARCH)
 
+.PHONY: cold-start-exit-test
+cold-start-exit-test: hip-compiler-build
+	GPUCC=./build/gpucc-gfx900 bash tests/cold-start-exit-test.sh
+
 .PHONY: scan-test
 scan-test:
 	$(MAKE) -f tests/gpu-runtime.mk scan-test BACKEND=$(BACKEND) GPU_ARCH=$(GPU_ARCH)
