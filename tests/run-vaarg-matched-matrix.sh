@@ -40,7 +40,10 @@
 # ---------------------------------------------------------------------------
 set -uo pipefail
 
-repo=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "not a git repo" >&2; exit 2; }
+# '+safe.directory=*' so this also works when the checkout is root-owned but the
+# invoking user is not (plain 'git rev-parse' fails on dubious ownership).
+GIT="git -c safe.directory=*"
+repo=$($GIT rev-parse --show-toplevel 2>/dev/null) || { echo "not a git repo: $PWD" >&2; exit 2; }
 cd "$repo" || exit 2
 
 bin=${GPUCC_BIN:-$repo/build/gpucc-gfx900}
@@ -49,8 +52,14 @@ bin=$(readlink -f "$bin")
 
 rounds=${ROUNDS:-5}
 modes=${MODES:-"jobdebug main"}
-constructs="flat if while for do"
-counts="1 2"
+constructs=${CONSTRUCTS:-"flat if while for do"}
+counts=${COUNTS:-"1 2"}
+# Geometry: handoff trap #7 — GPUCC_PARSE_SINGLE_WORKER (grid 1) does not fault,
+# GPUCC_PARSE_SINGLE_WARP (bdim 32, grid>1) does. Default to SINGLE_WARP for
+# main-path reproduction; set SINGLE_WARP=0 to leave geometry at its default.
+single_warp=${SINGLE_WARP:-1}
+run_timeout=${TIMEOUT:-600}
+with_profile=${PROFILE:-1}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 out=logs/vaarg-matched-matrix-$stamp.$$
@@ -59,11 +68,14 @@ chmod 755 "$out" "$out/fixtures"
 
 {
     printf 'started_utc=%s\n' "$stamp"
-    printf 'branch='; git branch --show-current 2>/dev/null || echo unknown
-    printf 'head=';   git rev-parse HEAD 2>/dev/null || echo unknown
+    printf 'branch='; $GIT branch --show-current 2>/dev/null || echo unknown
+    printf 'head=';   $GIT rev-parse HEAD 2>/dev/null || echo unknown
+    printf 'invoked_as='; id -un 2>/dev/null || echo unknown
+    printf 'kfd='; [[ -e /dev/kfd ]] && echo present || echo MISSING
     printf 'compiler=%s\n' "$bin"
     printf 'compiler_sha256='; sha256sum "$bin"
     printf 'rounds=%s modes=%s constructs=%s counts=%s\n' "$rounds" "$modes" "$constructs" "$counts"
+    printf 'single_warp=%s timeout=%ss profile=%s\n' "$single_warp" "$run_timeout" "$with_profile"
 } >"$out/manifest.txt"
 
 if ! grep -aFq '[PARSE-JOB] begin' "$bin"; then
@@ -204,6 +216,10 @@ for mode in $modes; do
                 prefix="$out/${mode}-r${round}-${ctor}-n${cnt}"
 
                 ulimit -c 0 2>/dev/null || true
+                tune=(GPUCC_TRACE=1)
+                [[ $single_warp == 1 ]] && tune+=(GPUCC_PARSE_SINGLE_WARP=1)
+                prof_args=()
+                [[ $with_profile == 1 ]] && prof_args+=(--profile)
                 env \
                     -u GPUCC_PARSE_DIRECT_JID \
                     -u GPUCC_PARSE_PHASE1_JID \
@@ -214,10 +230,10 @@ for mode in $modes; do
                     -u GPUCC_PARSE_BULK_WORKER \
                     -u GPUCC_PARSE_BULK_LIMIT \
                     -u GPUCC_PARSE_DISABLE_SOLO_QUEUE \
-                    "${dbg_env[@]}" \
-                    GPUCC_TRACE=1 \
-                    GPUCC_PARSE_SINGLE_WARP=1 \
-                    timeout 600s "$bin" "$f" -o "$prefix.out" --profile >"$prefix.log" 2>&1
+                    ${dbg_env[@]+"${dbg_env[@]}"} \
+                    "${tune[@]}" \
+                    timeout "${run_timeout}s" "$bin" "$f" -o "$prefix.out" \
+                        ${prof_args[@]+"${prof_args[@]}"} >"$prefix.log" 2>&1
                 rc=$?
 
                 fault=no; began=n/a; complete=n/a
@@ -242,8 +258,11 @@ done
 # ---------------------------------------------------------------------------
 # Tally
 # ---------------------------------------------------------------------------
+# Build the tally in a separate file first: appending to manifest.txt while
+# grepping it in the same pipeline can inflate the counts.
+tally=$out/tally.txt
 {
-    printf '\n# tally: faults / runs per cell\n'
+    printf '# tally: faults / runs per cell\n'
     printf '%-9s %-3s %-6s %s\n' "mode" "n" "ctor" "faults/runs"
     for mode in $modes; do
         for cnt in $counts; do
@@ -254,7 +273,10 @@ done
             done
         done
     done
-} | tee -a "$out/manifest.txt"
+} >"$tally"
+cat "$tally"
+printf '\n' >>"$out/manifest.txt"
+cat "$tally" >>"$out/manifest.txt"
 
 chmod -R a+rX "$out"
 printf '\nEvidence: %s\n' "$out"
