@@ -3114,8 +3114,8 @@ struct FuncCompilerT {
                 a.mov_rm32(RCX, R10, 4);
                 a.cmp_ri32(RCX, 160);
                 uint32_t j_ovf = a.jcc_rel32(CC_A);
-                a.mov_rm64(RDX, R10, 16); // reg_save_area
-                a.add_rr64(RDX, RCX);
+                a.mov_rm64(R11, R10, 16); // reg_save_area -> R11 (load addr)
+                a.add_rr64(R11, RCX);
                 a.add_ri64(RCX, 16);
                 a.mov_mr32(R10, 4, RCX);
                 uint32_t j_load = a.jmp_rel32();
@@ -3124,14 +3124,14 @@ struct FuncCompilerT {
                 a.lea(RCX, RDX, 8);
                 a.mov_mr64(R10, 8, RCX);
                 a.patch_branch(j_load, a.pos);
-                emit_load(vtid, RDX, 0);
+                emit_load(vtid, R11, 0);
             } else if (!ty_is_agg(vt)) {
                 // Integer/pointer: check gp_offset ([R10+0]) <= 40
                 a.mov_rm32(RCX, R10, 0);
                 a.cmp_ri32(RCX, 40);
                 uint32_t j_ovf = a.jcc_rel32(CC_A);
-                a.mov_rm64(RDX, R10, 16); // reg_save_area
-                a.add_rr64(RDX, RCX);
+                a.mov_rm64(R11, R10, 16); // reg_save_area -> R11 (load addr)
+                a.add_rr64(R11, RCX);
                 a.add_ri64(RCX, 8);
                 a.mov_mr32(R10, 0, RCX);
                 uint32_t j_load = a.jmp_rel32();
@@ -3140,7 +3140,7 @@ struct FuncCompilerT {
                 a.lea(RCX, RDX, 8);
                 a.mov_mr64(R10, 8, RCX);
                 a.patch_branch(j_load, a.pos);
-                emit_load(vtid, RDX, 0);
+                emit_load(vtid, R11, 0);
             } else {
                 // Aggregate via overflow_arg_area (rounded to 8B)
                 uint32_t step = (vt.size + 7u) & ~7u;
