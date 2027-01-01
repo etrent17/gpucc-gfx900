@@ -7817,17 +7817,29 @@ struct FuncCompilerT {
                          (uint64_t)(a.pos & 0xfffffu));
 #endif
             }
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x2f00000000000000ULL |
+                     ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                     ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                     (uint64_t)(a.pos & 0xfffffu));
+#endif
             pop_scope(!block_dead);
-            cur.match(TK_RBRACE);
 #ifdef GPUCC_PARSE_BC
             parse_bc(0x3000000000000000ULL |
                      ((uint64_t)(func_sym_id & 0xffffu) << 40) |
                      ((uint64_t)(cur.pos & 0xfffffu) << 20) |
                      (uint64_t)(a.pos & 0xfffffu));
 #endif
-            stmt_terminated = block_dead;
+            cur.match(TK_RBRACE);
 #ifdef GPUCC_PARSE_BC
             parse_bc(0x3100000000000000ULL |
+                     ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                     ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                     (uint64_t)(a.pos & 0xfffffu));
+#endif
+            stmt_terminated = block_dead;
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x3200000000000000ULL |
                      ((uint64_t)(func_sym_id & 0xffffu) << 40) |
                      ((uint64_t)(cur.pos & 0xfffffu) << 20) |
                      (uint64_t)(a.pos & 0xfffffu));
