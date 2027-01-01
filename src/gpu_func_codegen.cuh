@@ -308,6 +308,7 @@ struct FuncCompilerT {
     uint32_t     fn_local_base;  // local base of current function / inlined helper (for return cleanups)
     int32_t      branch_depth;
     bool         stmt_terminated;
+    bool         last_was_va_arg;
     bool         has_any_const_local; // O(1) guard for invalidate_mutated_locals!
     bool         has_any_cleanup;     // O(1) guard for has_cleanup_in!
     uint32_t     num_const_locals;    // tracked known_kind==1 locals in sc->const_local_list
@@ -3147,6 +3148,7 @@ struct FuncCompilerT {
                 a.lea(RCX, RAX, (int32_t)step);
                 a.mov_mr64(R10, 8, RCX);
             }
+            last_was_va_arg = true;
             return {vtid, false, 0, 0};
         }
         if (k == TK_BUILTIN_OFFSETOF) {
@@ -7802,48 +7804,12 @@ struct FuncCompilerT {
                     parse_bc(0x2840000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
 #endif
                     if (stmt_terminated) block_dead = true;
-#ifdef GPUCC_PARSE_BC
-                parse_bc(0x2d00000000000000ULL |
-                         ((uint64_t)(func_sym_id & 0xffffu) << 40) |
-                         ((uint64_t)(cur.pos & 0xfffffu) << 20) |
-                         (uint64_t)(a.pos & 0xfffffu));
-#endif
                 }
                 if (cur.pos == before) cur.pos++; // progress guarantee
-#ifdef GPUCC_PARSE_BC
-                parse_bc(0x2e00000000000000ULL |
-                         ((uint64_t)(func_sym_id & 0xffffu) << 40) |
-                         ((uint64_t)(cur.pos & 0xfffffu) << 20) |
-                         (uint64_t)(a.pos & 0xfffffu));
-#endif
             }
-#ifdef GPUCC_PARSE_BC
-            parse_bc(0x2f00000000000000ULL |
-                     ((uint64_t)(func_sym_id & 0xffffu) << 40) |
-                     ((uint64_t)(cur.pos & 0xfffffu) << 20) |
-                     (uint64_t)(a.pos & 0xfffffu));
-#endif
             pop_scope(!block_dead);
-#ifdef GPUCC_PARSE_BC
-            parse_bc(0x3000000000000000ULL |
-                     ((uint64_t)(func_sym_id & 0xffffu) << 40) |
-                     ((uint64_t)(cur.pos & 0xfffffu) << 20) |
-                     (uint64_t)(a.pos & 0xfffffu));
-#endif
             cur.match(TK_RBRACE);
-#ifdef GPUCC_PARSE_BC
-            parse_bc(0x3100000000000000ULL |
-                     ((uint64_t)(func_sym_id & 0xffffu) << 40) |
-                     ((uint64_t)(cur.pos & 0xfffffu) << 20) |
-                     (uint64_t)(a.pos & 0xfffffu));
-#endif
             stmt_terminated = block_dead;
-#ifdef GPUCC_PARSE_BC
-            parse_bc(0x3200000000000000ULL |
-                     ((uint64_t)(func_sym_id & 0xffffu) << 40) |
-                     ((uint64_t)(cur.pos & 0xfffffu) << 20) |
-                     (uint64_t)(a.pos & 0xfffffu));
-#endif
             return;
         }
 
@@ -8347,6 +8313,7 @@ struct FuncCompilerT {
                  ((uint64_t)(cur.pos & 0xfffffu) << 20) |
                  (uint64_t)(a.pos & 0xfffffu));
 #endif
+        last_was_va_arg = false;
         gen_expr(depth + 1);
 #ifdef GPUCC_PARSE_BC
         parse_bc(0x2a00000000000000ULL |
@@ -8361,7 +8328,18 @@ struct FuncCompilerT {
                  ((uint64_t)(cur.pos & 0xfffffu) << 20) |
                  (uint64_t)(a.pos & 0xfffffu));
 #endif
+#ifdef GPUCC_VAARG_NO_DISCARD
+        // Diagnostic bisection: if the expression was a va_arg builtin,
+        // skip the statement-termination logic that follows the semicolon.
+        // The fault occurs post-0x2b (post-semicolon), so this tests whether
+        // the discard logic (stmt_terminated flag update and any implicit
+        // register/stack cleanup) is the trigger.
+        if (!last_was_va_arg) {
+            stmt_terminated = false;
+        }
+#else
         stmt_terminated = false;
+#endif
 #ifdef GPUCC_PARSE_BC
         parse_bc(0x2c00000000000000ULL |
                  ((uint64_t)(func_sym_id & 0xffffu) << 40) |
