@@ -3,6 +3,8 @@ set -euo pipefail
 
 GPUCC=${GPUCC:-./build/gpucc-gfx900}
 GPUCC=$(realpath "$GPUCC")
+LOG_DIR=${LOG_DIR:-./build/cold-start-exit-logs}
+mkdir -p "$LOG_DIR"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -16,13 +18,13 @@ EOF
 expect_rc() {
     local want=$1 label=$2; shift 2
     local got=0
-    "$@" >"$tmp/$label.log" 2>&1 || got=$?
+    "$@" >"$LOG_DIR/$label.log" 2>&1 || got=$?
     if [[ $got -ne $want ]]; then
-        cat "$tmp/$label.log" >&2
+        cat "$LOG_DIR/$label.log" >&2
         echo "$label: expected exit $want, got $got" >&2
         exit 1
     fi
-    echo "$label exit=$got log=$tmp/$label.log"
+    echo "$label expected=$want actual=$got log=$LOG_DIR/$label.log"
 }
 
 expect_rc 0 valid "$GPUCC" -c "$tmp/ok.c" -o "$tmp/ok.o"
