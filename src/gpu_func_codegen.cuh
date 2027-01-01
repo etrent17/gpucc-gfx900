@@ -8302,8 +8302,29 @@ struct FuncCompilerT {
         }
 
         // Expression statement
+#ifdef GPUCC_PARSE_BC
+        // Boundary records: event byte, 16-bit function symbol, 20-bit token position,
+        // and 20-bit IR position. 0x29=before gen_expr, 0x2a=after gen_expr,
+        // 0x2b=after semicolon match. Keep these small and bounded by the host ring.
+        parse_bc(0x2900000000000000ULL |
+                 ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                 ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                 (uint64_t)(a.pos & 0xfffffu));
+#endif
         gen_expr(depth + 1);
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x2a00000000000000ULL |
+                 ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                 ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                 (uint64_t)(a.pos & 0xfffffu));
+#endif
         cur.match(TK_SEMI);
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x2b00000000000000ULL |
+                 ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                 ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                 (uint64_t)(a.pos & 0xfffffu));
+#endif
         stmt_terminated = false;
     }
 
