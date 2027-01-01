@@ -7802,12 +7802,36 @@ struct FuncCompilerT {
                     parse_bc(0x2840000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
 #endif
                     if (stmt_terminated) block_dead = true;
+#ifdef GPUCC_PARSE_BC
+                parse_bc(0x2d00000000000000ULL |
+                         ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                         ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                         (uint64_t)(a.pos & 0xfffffu));
+#endif
                 }
                 if (cur.pos == before) cur.pos++; // progress guarantee
+#ifdef GPUCC_PARSE_BC
+                parse_bc(0x2e00000000000000ULL |
+                         ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                         ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                         (uint64_t)(a.pos & 0xfffffu));
+#endif
             }
             pop_scope(!block_dead);
             cur.match(TK_RBRACE);
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x3000000000000000ULL |
+                     ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                     ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                     (uint64_t)(a.pos & 0xfffffu));
+#endif
             stmt_terminated = block_dead;
+#ifdef GPUCC_PARSE_BC
+            parse_bc(0x3100000000000000ULL |
+                     ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                     ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                     (uint64_t)(a.pos & 0xfffffu));
+#endif
             return;
         }
 
@@ -8326,6 +8350,12 @@ struct FuncCompilerT {
                  (uint64_t)(a.pos & 0xfffffu));
 #endif
         stmt_terminated = false;
+#ifdef GPUCC_PARSE_BC
+        parse_bc(0x2c00000000000000ULL |
+                 ((uint64_t)(func_sym_id & 0xffffu) << 40) |
+                 ((uint64_t)(cur.pos & 0xfffffu) << 20) |
+                 (uint64_t)(a.pos & 0xfffffu));
+#endif
     }
 
     // ---- Top-Level Function Compilation Entry ----
