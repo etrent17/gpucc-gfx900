@@ -28,10 +28,26 @@ expect_rc() {
 }
 
 expect_rc 0 valid "$GPUCC" -c "$tmp/ok.c" -o "$tmp/ok.o"
-test -s "$tmp/ok.o"
-readelf -h "$tmp/ok.o" >/dev/null
-cc "$tmp/ok.o" -o "$tmp/ok.exe"
-"$tmp/ok.exe"
+if [[ ! -s "$tmp/ok.o" ]]; then
+    echo "valid object check failed: expected nonempty $tmp/ok.o" >&2
+    ls -l "$tmp/ok.o" >&2 || true
+    exit 1
+fi
+if ! readelf -h "$tmp/ok.o" >"$LOG_DIR/valid-readelf.log" 2>&1; then
+    echo "valid object check failed: readelf rejected $tmp/ok.o" >&2
+    cat "$LOG_DIR/valid-readelf.log" >&2
+    exit 1
+fi
+if ! cc "$tmp/ok.o" -o "$tmp/ok.exe" >"$LOG_DIR/valid-link.log" 2>&1; then
+    echo "valid object check failed: system linker rejected $tmp/ok.o" >&2
+    cat "$LOG_DIR/valid-link.log" >&2
+    exit 1
+fi
+if ! "$tmp/ok.exe" >"$LOG_DIR/valid-run.log" 2>&1; then
+    echo "valid object check failed: linked executable did not run successfully" >&2
+    cat "$LOG_DIR/valid-run.log" >&2
+    exit 1
+fi
 echo "valid object=fresh usable=yes"
 
 # A stale sentinel must be removed before the failing compile starts.
