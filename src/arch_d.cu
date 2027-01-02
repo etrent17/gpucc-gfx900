@@ -4053,6 +4053,37 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t w_in_blk = threadIdx.x >> 5;
     uint32_t warps_per_blk = (blockDim.x >= 64u) ? (blockDim.x >> 5) : 1u;
     uint32_t wid = blockIdx.x * warps_per_blk + w_in_blk;
+#ifdef GPUCC_STACK_PROBE
+    {
+        int _sp_base_local;
+        unsigned long long _sp_base = (unsigned long long)(uintptr_t)&_sp_base_local;
+        g_cc_sp_base = _sp_base;
+        g_cc_sp_min  = _sp_base;
+        g_cc_sp_hits = 0u;
+    }
+#endif
+    // Private-segment headroom for the recursive expression parser.
+    //
+    // k_arch_d_parse_to_ir calls gen_stmt -> gen_expr -> gen_assign -> gen_cond ->
+    // gen_binop -> gen_unary -> gen_postfix -> gen_primary -> ... which is mutually
+    // recursive (gen_primary_builtin re-enters gen_assign for a va_arg operand).
+    // LLVM's private_segment_fixed_size comes from an acyclic walk of the call
+    // graph, so it reports 88968 bytes for a chain that actually needs more:
+    // rocgdb puts the live frame at private_lane#0x1e838 (~125 KB) when it faults.
+    // The wave then walks off the end of its per-workitem scratch and the dispatch
+    // dies with a memory fault (faulting addresses land just past the allocation,
+    // which is why they are page-aligned and differ per build).
+    //
+    // Reserving the difference here grows the kernel's own frame, which is what the
+    // runtime uses to size each wave's private allocation, so the deepest legal
+    // parse now fits. 32 KB covers the observed ~36 KB shortfall with slack;
+    // group_seg_size (5072) is unaffected.
+    {
+        constexpr uint32_t kParseStackHeadroom = 32768u;
+        volatile uint8_t kpad[kParseStackHeadroom];
+        kpad[lane & (kParseStackHeadroom - 1u)] = (uint8_t)wid;
+        kpad[(kParseStackHeadroom - 1u) - (lane & 15u)] = (uint8_t)lane;
+    }
     // Diagnostic: exclude inactive workers before scratch initialization.
     if (debug_phase1_jid != UINT32_MAX && wid != 0u)
         return;
@@ -5001,6 +5032,34 @@ struct ArchDPool {
     DevBuf icf_ht, icf_keys, icf_canon, icf_has_dup, icf_ok, icf_fb, icf_stats;
     DevBuf lean_buf, lean_stats;
     cudaEvent_t ev0 = nullptr, ev1 = nullptr;
+
+    // Diagnostic only: dump every pooled device allocation so a reported GPU
+    // faulting address can be attributed to a specific pool (or to none of them).
+    void dump_all(const char* tag) const {
+        const DevBuf* all[] = {
+            &types, &fields, &params, &syms, &shash, &thash,
+            &rodata, &data, &drelocs, &synth, &envs,
+            &csecs, &cdata, &asm_text,
+            &raw_jobs, &fcnt, &foff, &decl_scratches, &deferred_decls, &deferred_structs, &deferred_inits,
+            &def_claimed, &live_def_idx, &slow_structs, &pend_a, &pend_b,
+            &giant_tus, &tu_giant_idx, &pre_items, &pre_cnts,
+            &jobs, &raw_flat_jobs, &job_alive, &front_a, &front_b, &live_cnt, &live_off,
+            &keys_in, &keys_out, &vals_in, &vals_out,
+            &ir_arena, &meta, &bumps, &scratches,
+            &ir_to_byte, &code_arena, &reloc_arena,
+            &elf_out, &elf_szs, &elf_offs, &sym_map, &elf_buf, &cub_tmp,
+            &mini_cnts, &mini_offs, &mini_funcs, &mini_aliases, &mini_ops, &mini_strs, &mini_asms,
+            &parse_trace, &opt_trace, &sm_heavy, &pch_memo,
+            &par_funcs, &par_chunks, &job_par_id, &par_ctrl, &par_fallback, &par_sched,
+            &icf_ht, &icf_keys, &icf_canon, &icf_has_dup, &icf_ok, &icf_fb, &icf_stats,
+            &lean_buf, &lean_stats
+        };
+        for (const DevBuf* b : all) {
+            if (!b->ptr) continue;
+            std::fprintf(stderr, "[PARSE-POOL-DUMP] %s ptr=%p end=%p size=%zu\n",
+                         tag, b->ptr, (const void*)((const char*)b->ptr + b->cap), b->cap);
+        }
+    }
 
     void init_events() {
         if (!ev0) {
@@ -6120,6 +6179,16 @@ void gpu_run_backend_arch_d(
             int v = atoi(pj_env);
             if (v >= 0 && v < (int)total_funcs) debug_phase1_jid = (uint32_t)v;
         }
+        if (getenv("GPUCC_PARSE_DEBUG") != nullptr) {
+            // Host-side only: print every device buffer the parse kernel receives so a
+            // faulting address can be attributed to one allocation by subtraction.
+            // No device code changes, so codegen and frames are unperturbed.
+            fprintf(stderr, "[PARSE-PTR] ts_src=%p pch_src=%p vals_out=%p job_par_id=%p solo_ids=%p par_sched=%p def_static=%p par_ctrl=%p sm_heavy=%p heavy_armed=%p funcs=%u\n",
+                    (void*)ts.d_src, (void*)pch_ts.d_src, (void*)d_vals_out, (void*)d_job_par_id,
+                    (void*)d_solo_ids, (void*)d_par_sched, (void*)d_def_static, (void*)d_par_ctrl,
+                    (void*)d_sm_heavy, (void*)d_heavy_armed, total_funcs);
+            fflush(stderr);
+        }
         auto launch_parse = [&](uint32_t grid_n, uint32_t bdim, uint32_t phase, const uint32_t* fb_ptr, uint32_t n_fb) {
             if (grid_n == 0) return;
             uint32_t p_lpw = (phase == 1u) ? parse_lpw : 1u;
@@ -6325,8 +6394,48 @@ void gpu_run_backend_arch_d(
                         d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid);
                 }
                 GPU_CHECK(gpu_runtime::last_error());
-                GPU_CHECK(gpu_runtime::synchronize());
+                // Failure-path only diagnostic: if this launch faulted, print the base
+                // and byte size of every device pool so the reported faulting address
+                // can finally be attributed (open question #4 in the handoff). This is
+                // host-side and runs only AFTER the fault, so it cannot mask or perturb
+                // it -- unlike GPUCC_PARSE_DEBUG, which is known to mask the fault.
+                {
+                    const auto job_sync_err = gpu_runtime::synchronize();
+                    if (job_sync_err != gpu_runtime::success) {
+                        fprintf(stderr,
+                                "[PARSE-POOL] fault jid=%u ir_ops=%u ir_bytes=%zu scratch=%p scratch_bytes=%zu "
+                                "scratch_elem=%zu bump=%p meta=%p meta_bytes=%zu jobs=%p envs=%p ptr=%p "
+                                "vals_out=%p sm_heavy=%p ts_src=%p ts_kind=%p ts_off=%p ts_len=%p ts_val=%p "
+                                "ir_arena=%p par_ctrl=%p par_funcs=%p par_chunks=%p par_fallback=%p "
+                                "par_sched=%p def_static=%p solo_ids=%p job_par_id=%p heavy_armed=%p\n",
+                                jid, (unsigned)IR_ARENA_CAP, (size_t)IR_ARENA_CAP * sizeof(IrOp),
+                                (void*)d_scratches, P.scratches.cap, sizeof(FuncScratch),
+                                (void*)d_bumps, (void*)d_meta, (size_t)total_funcs * sizeof(IrFuncMeta),
+                                (void*)d_jobs, (void*)d_envs, (void*)d_ptr,
+                                (void*)d_vals_out, (void*)d_sm_heavy,
+                                (void*)ts.d_src, (void*)ts.d_kind, (void*)ts.d_off,
+                                (void*)ts.d_len, (void*)ts.d_val,
+                                (void*)d_ir_arena, (void*)d_par_ctrl, (void*)d_par_funcs,
+                                (void*)d_par_chunks, (void*)d_par_fallback,
+                                (void*)d_par_sched, (void*)d_def_static, (void*)d_solo_ids,
+                                (void*)d_job_par_id, (void*)d_heavy_armed);
+                        P.dump_all("fault");
+                        fflush(stderr);
+                        GPU_CHECK(job_sync_err);
+                    }
+                }
                 fprintf(stderr, "[PARSE-JOB] pass diag=%u jid=%u\n", diag_slot, jid);
+#ifdef GPUCC_STACK_PROBE
+                {
+                    unsigned long long h_base = 0ull, h_min = 0ull; unsigned int h_hits = 0u;
+                    if (hipMemcpyFromSymbol(&h_base, g_cc_sp_base, sizeof(h_base)) == hipSuccess &&
+                        hipMemcpyFromSymbol(&h_min,  g_cc_sp_min,  sizeof(h_min))  == hipSuccess &&
+                        hipMemcpyFromSymbol(&h_hits, g_cc_sp_hits, sizeof(h_hits)) == hipSuccess) {
+                        fprintf(stderr, "[PARSE-SP] jid=%u base=0x%llx min=0x%llx span=%lld hits=%u\n",
+                                jid, h_base, h_min, (long long)(h_base - h_min), h_hits);
+                    }
+                }
+#endif
                 fflush(stderr);
                 ++diag_slot;
             }

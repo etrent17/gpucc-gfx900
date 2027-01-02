@@ -1,0 +1,28 @@
+# .github/workflows/gfx900.yml
+# Phase 3: CI Pipeline for gfx900
+#
+# Manual only for now: the job needs a self-hosted runner labelled
+# [self-hosted, gfx900] with /dev/kfd access. With no such runner registered,
+# automatic push/pull_request triggers just queue and get cancelled, which
+# shows up as a failing check on every PR. Re-add the push/pull_request
+# triggers once that runner exists (and once `make test` is green).
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "ROUNDS for the va_arg matched matrix"
+        required: false
+        default: "3"
+
+jobs:
+  build-test:
+    runs-on: [self-hosted, gfx900]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make clean && make -j$(nproc)
+      - name: Test
+        run: |
+          ulimit -c 0
+          ROUNDS=${{ github.event.inputs.rounds || 3 }} MODES=jobdebug bash tests/run-vaarg-matched-matrix.sh
+          make test
