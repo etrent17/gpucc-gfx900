@@ -3,29 +3,39 @@
 </p>
 
 <p align="center">
-  <strong>AMD gfx900 / HIP port of gpucc — production Architecture D bring-up validated on WX 9100.</strong>
+  <strong>GPUCC port for AMD gfx900 using HIP/ROCm. Stage 4 backend and focused va_arg regressions have been validated on WX 9100-class hardware.</strong>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/backend-HIP%20%2F%20ROCm-orange" alt="HIP / ROCm">
   <img src="https://img.shields.io/badge/target-gfx900-red" alt="gfx900">
-  <img src="https://img.shields.io/badge/status-stage%204%20validated-green" alt="Stage 4 validated">
+  <img src="https://img.shields.io/badge/status-focused%20hardware%20validation-green" alt="Focused hardware validation">
 </p>
 
 ---
 
 # gpucc-gfx900
 
-An AMD gfx900-only HIP/ROCm port of the original [gpucc](https://github.com/kriskowal/gpucc) project, preserving its GPU-native C compiler architecture. The production pipeline runs GPU preprocessing, lexing, structural indexing, declarations, deferred signatures, parsing/IR, x86-64 lowering and ELF emission, followed by host linking and CPU execution.
+An AMD gfx900 HIP/ROCm port of the original [GPUCC](https://github.com/kriskowal/gpucc). Its production pipeline performs preprocessing, lexing, structural indexing, declaration and signature processing, parsing to IR, x86-64 lowering, and ELF object emission on the GPU. The resulting objects are linked by the host toolchain and run on the CPU.
 
-## Tested hardware
+This is an experimental compiler port with a focused, hardware-tested C subset. It is not a claim of complete C99 or GNU C conformance.
 
-AMD Instinct MI25 boards flashed with Radeon Pro WX 9100 VBIOS, exposed as WX 9100-class gfx900 devices. Other firmware, GPU and ROCm configurations are not certified.
+## Supported hardware and prerequisites
+
+The validated configuration is an AMD Instinct MI25 flashed with a Radeon Pro WX 9100 VBIOS and exposed as a WX 9100-class gfx900 device. Other boards, firmware, and ROCm versions are untested.
+
+Build on Linux x86-64 with:
+
+- An AMD driver and HIP/ROCm toolchain that supports `gfx900`
+- `hipcc`, rocPRIM/HIP headers, GNU Make, GCC, and GNU binutils
+- A working HIP runtime with access to `/dev/kfd` and the relevant `/dev/dri` device nodes
+
+No CUDA toolkit or `nvcc` is required. The build is gfx900-only and uses Architecture D.
 
 ## Build
 
-Use Linux on an x86-64 host, a working AMD driver and HIP/ROCm toolchain that supports gfx900, rocPRIM headers, GNU Make, GCC and binutils. Check that the runtime enumerates the GPU and hipcc accepts gfx900. No CUDA toolkit or nvcc is required.
+From the repository root:
 
 ```bash
 make clean
@@ -33,9 +43,56 @@ make GPU_ARCH=gfx900
 ./build/gpucc-gfx900 --help
 ```
 
-The default compiler is build/gpucc-gfx900; the client is build/gpucc-client. Architecture D is the only supported backend. HIPCC can override the default /opt/rocm/bin/hipcc path.
+The compiler is `build/gpucc-gfx900`; the optional client binary is `build/gpucc-client`. The HIP compiler path defaults to `/opt/rocm/bin/hipcc` and can be overridden through the build settings in `tests/hip-compiler.mk`.
 
-## End-to-end smoke test
+The compiler locates its bundled headers relative to its executable when possible. For a custom header directory, set `GPUCC_INCLUDE_DIR` to that directory.
+
+## Compile and run a C program
+
+The most portable workflow is to have GPUCC emit an object, then use the host C linker:
+
+```bash
+cat > /tmp/hello-gpucc.c <<'EOF'
+int answer(void) { return 42; }
+int main(void) { return answer() == 42 ? 0 : 1; }
+EOF
+
+./build/gpucc-gfx900 -c /tmp/hello-gpucc.c -o /tmp/hello-gpucc.o
+cc /tmp/hello-gpucc.o -o /tmp/hello-gpucc
+/tmp/hello-gpucc
+```
+
+A successful run exits with status 0. The compiler can also compile and link source inputs directly; use `-o <file>` for the resulting executable.
+
+For multiple translation units, compile them to separate objects and link those objects with GCC:
+
+```bash
+mkdir -p /tmp/gpucc-objects
+./build/gpucc-gfx900 -c --outdir /tmp/gpucc-objects src/main.c src/helper.c
+cc /tmp/gpucc-objects/main.o /tmp/gpucc-objects/helper.o -o /tmp/my-program
+/tmp/my-program
+```
+
+Common options:
+
+| Option | Use |
+| --- | --- |
+| `-c` | Emit object file(s) without linking |
+| `-o FILE` | Select executable output, or object output with `-c` |
+| `--outdir DIR` | Put objects from a multi-file compile in a directory |
+| `-I DIR`, `-isystem DIR` | Add a header search path |
+| `-DNAME[=VALUE]` | Define a preprocessor macro |
+| `-include FILE` | Force-include a header |
+| `-lNAME`, `-LDIR` | Pass a library or library search path to the host linker |
+| `--profile` | Print per-stage GPU pipeline timings |
+| `--arch=D` | Select the supported Architecture D backend |
+| `--emit-archive FILE` | Emit compiled objects into a GNU archive |
+
+See `./build/gpucc-gfx900 --help` for the current CLI. The resident daemon options remain developer-only and are not part of the validated user workflow.
+
+## Quick hardware smoke test
+
+This checks the production GPU compiler path, object emission, host linking, and CPU execution:
 
 ```bash
 printf 'int answer(void){return 42;}\n' > /tmp/gpucc-answer.c
@@ -44,45 +101,56 @@ cc tests/arch_d_integrated_harness.c /tmp/gpucc-answer.o -o /tmp/gpucc-answer-te
 /tmp/gpucc-answer-test
 ```
 
-Expected: Integrated GPUCC gfx900 answer() = 42.
+Expected result: the harness reports `answer() = 42`.
 
-## Validation
+## Recent changes and validation
+
+The latest changes on `master` include:
+
+- A `va_arg` parser fix for private-stack exhaustion. A dedicated out-of-line helper keeps the deep expression-parser recursion off the main builtin path, and the parse kernel now reserves additional private-stack headroom.
+- Compile failure propagation and cleanup of partial object files, object-validation diagnostics, and rejection of unmatched translation-unit delimiters.
+- Focused parser breadcrumbs, private-memory probes, and repeatable regression scripts for varargs, parser control flow, and scheduling investigations.
+- A manually dispatched gfx900 GitHub Actions workflow. It requires a self-hosted runner with the gfx900 label; ordinary hosted runners cannot execute these hardware tests.
+
+Reported physical-hardware results for the va_arg fix:
+
+| Check | Reported result |
+| --- | --- |
+| Flat va_arg matrix, 5 rounds in job-debug mode | 0 faults in 20 runs |
+| All constructs, 2 rounds in job-debug and main modes | 0 faults in 160 runs |
+| Minimal va_arg loop regression | Exit 0 |
+| Pinned while-loop discard regression | 8/8 passed |
+| va_arg control-flow regression | 4/4 passed |
+| Constant-return smoke test | Returned 42 |
+
+Run the focused checks with:
 
 ```bash
-make hip-smoke runtime-test runtime-extended-test kernel-test scan-test group32-test common-test host-vfs-test sort-test block-test
-make preprocessor-compile-test preprocessor-fixture-test preprocessor-include-fixture-test preprocessor-lexical-fixture-test preprocessor-multitu-fixture-test lexer-compile-test lexer-fixture-test indexer-compile-test indexer-fixture-test frontend-fixture-test frontend-multitu-fixture-test
-make arch-d-warp32-extended-test arch-d-warp32-divergence-test
-make -f tests/arch-d-reloc.mk arch-d-reloc-link-test
+ROUNDS=5 CONSTRUCTS=flat MODES=jobdebug bash tests/run-vaarg-matched-matrix.sh
+ROUNDS=2 MODES="jobdebug main" bash tests/run-vaarg-matched-matrix.sh
+bash tests/run-vaarg-loop-minimal.sh
+bash tests/run-vaarg-loop-discard-min.sh
+bash tests/run-vaarg-control-flow.sh
 ```
 
-## Stage 4 — production Architecture D acceptance (2026-12-29)
+Stage 4 hardware validation also covered constant returns, arithmetic, local initialization, same-TU calls, external helper relocation, two-TU compilation and linking, and selected warp32/divergence cases. See [gfx900 port status](docs/gfx900-port-status.md) for the stage-by-stage record.
 
-**Result: passed on the reported WX 9100-class gfx900 hardware.** The default HIP build links the production frontend, Architecture D and CLI. The GPU pipeline produces x86-64 ELF objects for host linking and CPU execution.
+**The full `make test` target is not currently green.** The latest va_arg PR reports separate failures in `tests/c99_torture.c`, `tests/kernel_features_test.c`, and `tests/asm_torture.c` at larger parse grids. Those failures were reported as reproducing independently of the va_arg change and remain open. Do not interpret the focused va_arg results above as a pass of the full suite.
 
-- Clean default build and CLI help passed.
-- Constant return, arithmetic, local initialization and same-TU calls returned 42 through the host harness after diagnostic synchronization was removed.
-- External helper relocation and host linking, plus production two-TU compilation and linking, passed.
-- Full-participation warp32 and masked divergence/reconvergence (64 launches) passed. The validated unsuffixed HIP implementation is enabled by default via GPUCC_ARCH_D_EXPERIMENTAL_DIVERGENCE; shuffles require participating source lanes and do not implement arbitrary CUDA mask synchronization.
-- Stage 2/3 regression targets and selected Stage 4 primitives, IR, ELF, arithmetic, local and relocation targets passed, as reported by the hardware operator.
-- Unsupported Architecture A was rejected with exit 127.
-- The standalone call diagnostic is excluded from acceptance because it skips production deferred-function signature resolution; production calls passed.
+The checks above are operator-reported on one WX 9100-class gfx900 configuration. They do not establish support for every ROCm version or board, full language conformance, performance, deterministic object output, large codebases, or installed-prefix use.
 
-Acceptance is focused, not full C99/GNU-C conformance, daemon validation, large-codebase support or performance certification. CUDA is not a supported production backend in this fork. Existing occupancy warnings and correctness-first -O0 production build remain; no AMD benchmark claims are made. Exact ROCm version and complete logs were not captured in this record.
+## Project status and next work
 
-## Roadmap
+Stages 1–4 established the HIP runtime, portable frontend, integrated compiler pipeline, and production Architecture D backend on the reported hardware. The targeted va_arg regression is now reported fixed. Broader language and large-grid coverage, complete release validation, packaging/install behavior, a versioned release, and performance work remain separate tasks.
 
-Stages 1–4 established the toolchain, runtime, integrated frontend and production backend as functionally accepted. That gate is not the same as a shippable release, and the gap is now tracked explicitly rather than implied.
-
-The active delivery path is **[docs/gfx900-mvr-plan.md](docs/gfx900-mvr-plan.md)**, the Minimum Viable Release plan. It records the fourteen release blockers found by auditing the tree against release criteria — including missing version identity, silently incomplete objects when a function fails, installed binaries that cannot resolve their builtin headers, and unpreserved upstream attribution — together with the pinned toolchain and libc header surface, the measured size and VRAM limits, the documentation set, and the fifteen release validation gates.
-
-Stage 5 work — broader language conformance, real-codebase integration, daemon re-validation, and occupancy and performance tuning — follows the MVR and is deliberately outside the 0.1 scope.
+The [Minimum Viable Release plan](docs/gfx900-mvr-plan.md) records the release work and validation gates. Some source-level findings in that plan predate the recent master changes; check the current code and test results before treating every historical finding as still open.
 
 ## Upstream credit and documentation
 
-The original GPUCC compiler algorithms, architecture, CUDA implementation and original benchmarks are upstream work. Retained CUDA source and documentation are reference material, not a supported build path or AMD performance evidence.
+The original GPUCC compiler algorithms, architecture, CUDA implementation, and original benchmarks are upstream work. Retained CUDA files and documentation are reference material, not a supported build path or AMD performance evidence.
 
-- [Minimum viable release plan](docs/gfx900-mvr-plan.md)
 - [Port status](docs/gfx900-port-status.md)
+- [Minimum Viable Release plan](docs/gfx900-mvr-plan.md)
 - [Stage 4 host-driver audit](docs/gfx900-stage4-full-host-port-audit.md)
 - [Port plan](docs/amd-gfx900-port-plan.md)
 - [Original architecture](docs/architecture.md)
