@@ -18,6 +18,24 @@
 #include <sys/wait.h>
 #include <errno.h>
 
+static size_t parse_stack_limit_bytes() {
+    const char* env_stack = getenv("GPUCC_PARSE_STACK_SIZE");
+    if (!env_stack || !env_stack[0]) return 49152u;
+    int requested = atoi(env_stack);
+    return (requested >= 1024 && requested <= 1048576) ? (size_t)requested : 49152u;
+}
+
+static void set_parse_stack_limit() {
+    size_t requested = parse_stack_limit_bytes();
+    CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, requested));
+    if (getenv("GPUCC_PARSE_DEBUG")) {
+        size_t actual = 0;
+        CUDA_CHECK(hipDeviceGetLimit(&actual, hipLimitStackSize));
+        fprintf(stderr, "[PARSE-DEBUG] stack_requested=%zu stack_actual=%zu\\n", requested, actual);
+        fflush(stderr);
+    }
+}
+
 static std::string resolve_builtin_inc() {
     if (const char* env_inc = getenv("GPUCC_INCLUDE_DIR")) {
         if (env_inc[0] && std::filesystem::is_directory(env_inc)) return env_inc;
@@ -221,8 +239,8 @@ struct DaemonState {
     }
 
     void init_once() {
-        hipFree(nullptr);
-        CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, 49152));
+        CUDA_CHECK(hipFree(nullptr));
+        set_parse_stack_limit();
         (void)gpu_dev_info();
         bool high_vram = (gpu_dev_info().vram_bytes >= (20ULL << 30));
         h_pinned_cap = high_vram ? (160ULL * 1024 * 1024) : (64ULL * 1024 * 1024);
@@ -246,11 +264,11 @@ struct DaemonState {
                             (!same_giant && free_b < (512ULL << 20)) ||
                             (free_b < (64ULL << 20));
         if (switching_giant || critical_low) {
-            if (ts.d_src) hipFree(ts.d_src);
+            if (ts.d_src) CUDA_CHECK(hipFree(ts.d_src));
             if (ts.d_kind) {
-                hipFree(ts.d_kind); hipFree(ts.d_off); hipFree(ts.d_len); hipFree(ts.d_val);
-                hipFree(ts.d_flags); hipFree(ts.d_match); hipFree(ts.d_depth);
-                if (ts.d_line) hipFree(ts.d_line);
+                CUDA_CHECK(hipFree(ts.d_kind)); CUDA_CHECK(hipFree(ts.d_off)); CUDA_CHECK(hipFree(ts.d_len)); CUDA_CHECK(hipFree(ts.d_val));
+                CUDA_CHECK(hipFree(ts.d_flags)); CUDA_CHECK(hipFree(ts.d_match)); CUDA_CHECK(hipFree(ts.d_depth));
+                if (ts.d_line) CUDA_CHECK(hipFree(ts.d_line));
             }
             ts = {}; // zero ALL pointers cleanly (never double-cudaFree!)
             invalidate_vram_caches();
@@ -415,8 +433,8 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     std::thread cuda_init_thr;
     if (!daemon) {
         cuda_init_thr = std::thread([]() {
-            hipFree(nullptr);
-            CUDA_CHECK(hipDeviceSetLimit(hipLimitStackSize, 49152));
+            CUDA_CHECK(hipFree(nullptr));
+            set_parse_stack_limit();
             (void)gpu_dev_info();
         });
     }
@@ -658,7 +676,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     uint8_t* h_pinned[2] = {nullptr, nullptr};
     size_t   h_pinned_cap = 0;
     bool     h_pinned_is_mmap = false;
-    bool     h_pinned_registered = false;
+    bool     h_pinned_registered[2] = {false, false};
     std::thread bg_pin_thr;
     bool bg_pin_started = false;
     std::thread bg_reg_thr;
@@ -697,12 +715,12 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
         launch_bg_pin();
         bg_reg_started = true;
         int n_slots = (num_waves > 1) ? 2 : 1;
-        bg_reg_thr = std::thread([&]() {
+        bg_reg_thr = std::thread([&, n_slots]() {
             if (bg_pin_thr.joinable()) bg_pin_thr.join();
             for (int s = 0; s < n_slots; s++) {
                 if (h_pinned[s]) {
                     if (hipHostRegister(h_pinned[s], h_pinned_cap, hipHostRegisterDefault) == hipSuccess) {
-                        h_pinned_registered = true;
+                        h_pinned_registered[s] = true;
                     }
                 }
             }
@@ -832,6 +850,12 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
             case ARCH_A_TU_THREAD:   gpu_run_backend_arch_a(ts, d_tus, w_count, wp, obj_out); break;
             case ARCH_B_TU_WARP:     gpu_run_backend_arch_b(ts, d_tus, w_count, wp, obj_out); break;
             case ARCH_C_FUNC_DIRECT: gpu_run_backend_arch_c(ts, d_tus, w_count, wp, obj_out); break;
+#else
+            case ARCH_A_TU_THREAD:
+            case ARCH_B_TU_WARP:
+            case ARCH_C_FUNC_DIRECT:
+                fprintf(stderr, "gpucc-gfx900: only Architecture D is supported on HIP\n");
+                std::exit(EXIT_FAILURE);
 #endif
             case ARCH_D_IR_PIPELINE: gpu_run_backend_arch_d(ts, d_tus, w_count, wp, obj_out, opt.compile_flags,
                                                             (active_pch && active_pch->num_pchs) ? active_pch : nullptr, d_tu_pch_id); break;
@@ -1016,16 +1040,16 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     }
 
     join_bg_pin();
-    if (local_ts.d_src) hipFree(local_ts.d_src);
+    if (local_ts.d_src) CUDA_CHECK(hipFree(local_ts.d_src));
     if (local_ts.d_kind) {
-        hipFree(local_ts.d_kind); hipFree(local_ts.d_off); hipFree(local_ts.d_len); hipFree(local_ts.d_val);
-        hipFree(local_ts.d_flags); hipFree(local_ts.d_match); hipFree(local_ts.d_depth); hipFree(local_ts.d_line);
+        CUDA_CHECK(hipFree(local_ts.d_kind)); CUDA_CHECK(hipFree(local_ts.d_off)); CUDA_CHECK(hipFree(local_ts.d_len)); CUDA_CHECK(hipFree(local_ts.d_val));
+        CUDA_CHECK(hipFree(local_ts.d_flags)); CUDA_CHECK(hipFree(local_ts.d_match)); CUDA_CHECK(hipFree(local_ts.d_depth)); CUDA_CHECK(hipFree(local_ts.d_line));
     }
-    if (d_tu_pch_id) hipFree(d_tu_pch_id);
+    if (d_tu_pch_id) CUDA_CHECK(hipFree(d_tu_pch_id));
     gpu_release_multi_pch(local_pch_ctx);
-    hipFree(d_tus);
-    if (h_pinned[0]) { if (h_pinned_registered) hipHostUnregister(h_pinned[0]); if (h_pinned_is_mmap) ::munmap(h_pinned[0], h_pinned_cap); else hipHostFree(h_pinned[0]); }
-    if (h_pinned[1]) { if (h_pinned_registered) hipHostUnregister(h_pinned[1]); if (h_pinned_is_mmap) ::munmap(h_pinned[1], h_pinned_cap); else hipHostFree(h_pinned[1]); }
+    CUDA_CHECK(hipFree(d_tus));
+    if (h_pinned[0]) { if (h_pinned_registered[0]) CUDA_CHECK(hipHostUnregister(h_pinned[0])); if (h_pinned_is_mmap) ::munmap(h_pinned[0], h_pinned_cap); else CUDA_CHECK(hipHostFree(h_pinned[0])); }
+    if (h_pinned[1]) { if (h_pinned_registered[1]) CUDA_CHECK(hipHostUnregister(h_pinned[1])); if (h_pinned_is_mmap) ::munmap(h_pinned[1], h_pinned_cap); else CUDA_CHECK(hipHostFree(h_pinned[1])); }
     gpu_arch_d_release_pool();
     gpu_frontend_release_cache();
     HostVfsBuilder::free_gpu(vfs);

@@ -6,6 +6,20 @@
 #include "gpu_x86_enc.cuh"
 #include "gpu_types.cuh"
 #include "gpu_decl_pass.cuh"
+#ifdef GPUCC_PARSE_BC
+__device__ uint64_t* g_parse_bc_records;
+__device__ uint32_t* g_parse_bc_count;
+__device__ __forceinline__ void parse_bc(uint64_t rec) {
+    uint64_t* records = g_parse_bc_records;
+    uint32_t* count = g_parse_bc_count;
+    if (!records || !count) return;
+    uint32_t i = atomicAdd(count, 1u);
+    if (i < 16384u) {
+        records[i] = rec;
+        __threadfence_system();
+    }
+}
+#endif
 #define GPUCC_ARCH_D_ONLY 1
 #include "gpu_func_codegen.cuh"
 #include "gpu_ir.cuh"
@@ -4025,12 +4039,54 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     uint32_t* __restrict__ d_def_static_cnt,
     uint32_t lpw = 1u,
     uint32_t use_cas_claim = 0u,
-    ParseTraceRec* __restrict__ d_trace = nullptr)
+    ParseTraceRec* __restrict__ d_trace = nullptr,
+    uint32_t debug_jid = UINT32_MAX,
+    uint32_t debug_sched = 0u,
+    uint32_t debug_no_owner = 0u,
+    uint32_t debug_serialize_funcs = 0u,
+    uint32_t debug_serialize_bulk = 0u,
+    uint32_t debug_bulk_limit = UINT32_MAX,
+    uint32_t debug_bulk_worker = UINT32_MAX,
+    uint32_t debug_phase1_jid = UINT32_MAX)
 {
     uint32_t lane = threadIdx.x & 31u;
     uint32_t w_in_blk = threadIdx.x >> 5;
     uint32_t warps_per_blk = (blockDim.x >= 64u) ? (blockDim.x >> 5) : 1u;
     uint32_t wid = blockIdx.x * warps_per_blk + w_in_blk;
+#ifdef GPUCC_STACK_PROBE
+    {
+        int _sp_base_local;
+        unsigned long long _sp_base = (unsigned long long)(uintptr_t)&_sp_base_local;
+        g_cc_sp_base = _sp_base;
+        g_cc_sp_min  = _sp_base;
+        g_cc_sp_hits = 0u;
+    }
+#endif
+    // Private-segment headroom for the recursive expression parser.
+    //
+    // k_arch_d_parse_to_ir calls gen_stmt -> gen_expr -> gen_assign -> gen_cond ->
+    // gen_binop -> gen_unary -> gen_postfix -> gen_primary -> ... which is mutually
+    // recursive (gen_primary_builtin re-enters gen_assign for a va_arg operand).
+    // LLVM's private_segment_fixed_size comes from an acyclic walk of the call
+    // graph, so it reports 88968 bytes for a chain that actually needs more:
+    // rocgdb puts the live frame at private_lane#0x1e838 (~125 KB) when it faults.
+    // The wave then walks off the end of its per-workitem scratch and the dispatch
+    // dies with a memory fault (faulting addresses land just past the allocation,
+    // which is why they are page-aligned and differ per build).
+    //
+    // Reserving the difference here grows the kernel's own frame, which is what the
+    // runtime uses to size each wave's private allocation, so the deepest legal
+    // parse now fits. 32 KB covers the observed ~36 KB shortfall with slack;
+    // group_seg_size (5072) is unaffected.
+    {
+        constexpr uint32_t kParseStackHeadroom = 32768u;
+        volatile uint8_t kpad[kParseStackHeadroom];
+        kpad[lane & (kParseStackHeadroom - 1u)] = (uint8_t)wid;
+        kpad[(kParseStackHeadroom - 1u) - (lane & 15u)] = (uint8_t)lane;
+    }
+    // Diagnostic: exclude inactive workers before scratch initialization.
+    if (debug_phase1_jid != UINT32_MAX && wid != 0u)
+        return;
     if (par_phase == 0u && wid >= n_par_funcs) return;
     // SMEM-resident hot parser state (~5.0 KB/block -> 50 KB at 10 blks/SM inside 64 KB SMEM carveout -> occ=10 + 64 KB L1D!)
     // Eliminates 32-lane interleaved local-memory L1D thrashing for FuncCompilerT, local_hash[256], sym_cache[32], and field_cache[16]!
@@ -4114,6 +4170,13 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
             }
         }
     };
+
+    // Diagnostic-only direct dispatch: one original job ID, one logical worker, no dynamic scheduler.
+    // Host-side GPUCC_PARSE_JOB_DEBUG launches this path serially and synchronizes after every job.
+    if (debug_jid != UINT32_MAX) {
+        if (wid == 0u) run_full_func(debug_jid, nullptr);
+        return;
+    }
 
     auto run_par_chunk = [&](uint32_t cid) {
         ParChunkResult& cr = d_par_chunks[cid];
@@ -4208,6 +4271,31 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         return;
     }
 
+    // Diagnostic: keep requested grid resident but permit only one logical worker to
+    // enter any Phase-1 scheduler/shared-state path.
+    if (par_phase == 1u && debug_bulk_worker != UINT32_MAX && wid != debug_bulk_worker) {
+        if (debug_sched) printf("[PARSE-SCHED] phase1-worker-idle wid=%u selected=%u\\n", wid, debug_bulk_worker);
+        // Keep the diagnostic worker resident until the selected worker has consumed
+        // the bulk queue. This distinguishes early block exit/lifetime effects from
+        // merely having a second block resident.
+        while (*((volatile uint32_t*)d_next_job) < num_jobs) __nanosleep(256u);
+        __threadfence();
+        if (debug_sched) printf("[PARSE-SCHED] phase1-worker-idle-exit wid=%u next=%u\\n", wid, *d_next_job);
+        return;
+    }
+
+    // Diagnostic direct dispatch before any Phase-1 HW_ID/SM scheduler prologue.
+    if (debug_phase1_jid != UINT32_MAX) {
+        if (wid == 0u) {
+            if (debug_sched) printf("[PARSE-SCHED] pre-smid-direct jid=%u ir_bump_before=%u scratch_wid=%u\\n",
+                                    debug_phase1_jid, *d_ir_bump, wid);
+            run_full_func(debug_phase1_jid, nullptr);
+            if (debug_sched) printf("[PARSE-SCHED] pre-smid-direct-done jid=%u err=%d ir_bump_after=%u\\n",
+                                    debug_phase1_jid, d_jobs[debug_phase1_jid].error_code, *d_ir_bump);
+        }
+        return;
+    }
+
     // Phase 1: FUSED Skeletons + Solo-SM Heavy Funcs + Dynamic Chunks + Bulk across ALL 82 SMs AT t=0!
     // Eliminates the entire serial `skel` barrier (~7-10ms/wave)!
     uint32_t smid = 0u;
@@ -4226,7 +4314,17 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
     smid &= 127u;
 
     uint32_t* d_sm_owner = d_sm_heavy ? (d_sm_heavy + 132) : nullptr;
-    bool is_sm_primary = (!d_sm_owner) ? true : (atomicCAS(&d_sm_owner[smid], 0u, 1u) == 0u);
+#ifdef GPUCC_USE_HIP
+    // gfx900: the CUDA-style per-SM owner election is not safe on the wave64 HIP path.
+    // Treat each active parser worker as primary; solo-SM scheduling is already gated separately.
+    bool is_sm_primary = true;
+#else
+    bool is_sm_primary = debug_no_owner ? true
+                                        : ((!d_sm_owner) ? true : (atomicCAS(&d_sm_owner[smid], 0u, 1u) == 0u));
+#endif
+    if (debug_sched) printf("[PARSE-SCHED] smid=%u primary=%u owner_bypass=%u\\n",
+                            smid, (unsigned)is_sm_primary, debug_no_owner);
+    if (debug_sched) printf("[PARSE-SCHED] pre-total-top wid=%u next=%u\\n", wid, *d_next_job);
     const uint32_t total_top = n_par_funcs + n_solo_total;
     const uint32_t drain_lim = (n_solo_cap > 0u && solo_drain_lim < n_solo_total) ? solo_drain_lim : ((n_solo_cap > 0u) ? n_solo_total : 0u);
 
@@ -4259,13 +4357,18 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         }
     }
 
+    if (debug_sched) printf("[PARSE-SCHED] post-solo-gate wid=%u next=%u total_top=%u\\n", wid, *d_next_job, total_top);
     const uint32_t n_arm = (total_top == 0u) ? ((num_jobs < 24u) ? num_jobs : 24u) : 0u;
     if (!is_sm_primary && d_sm_heavy && d_heavy_armed && n_arm > 0u) {
         uint64_t w0 = clock64();
         while (*((volatile uint32_t*)d_heavy_armed) < n_arm && (clock64() - w0) < 65536ULL) {}
     }
 
-    const uint32_t rem_solo = (n_solo_total > drain_lim) ? (n_solo_total - drain_lim) : 0u;
+    if (debug_sched) printf("[PARSE-SCHED] post-arm-gate wid=%u next=%u n_arm=%u\\n", wid, *d_next_job, n_arm);
+    // If solo-SM scheduling is disabled, no residual solo queue should be
+    // consumed here; those jobs remain eligible for the normal bulk queue.
+    const uint32_t rem_solo = (n_solo_cap > 0u && n_solo_total > drain_lim)
+                                ? (n_solo_total - drain_lim) : 0u;
     bool first_primary = is_sm_primary;
     while (true) {
         if (!is_sm_primary && d_sm_heavy && *((volatile uint32_t*)&d_sm_heavy[smid]) != 0u) {
@@ -4320,16 +4423,29 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
             }
         }
         // 4. Bulk functions!
+        if (debug_sched) printf("[PARSE-SCHED] pre-bulk-claim wid=%u next=%u\\n", wid, *d_next_job);
+        uint32_t* bulk_lock = (debug_serialize_bulk && d_sm_heavy) ? (d_sm_heavy + 261u) : nullptr;
+        if (bulk_lock) {
+            while (atomicCAS(bulk_lock, 0u, 1u) != 0u) __nanosleep(256u);
+            __threadfence();
+        }
         uint32_t fslot = atomicAdd(d_next_job, 1u);
+        if (debug_bulk_limit != UINT32_MAX && fslot >= debug_bulk_limit) {
+            if (debug_sched) printf("[PARSE-SCHED] bulk-limit fslot=%u limit=%u\\n", fslot, debug_bulk_limit);
+            if (bulk_lock) atomicExch(bulk_lock, 0u);
+            break;
+        }
         if (fslot >= num_jobs) {
             // Check if all skeletons finished AND all ready chunks drained
             if (*((volatile uint32_t*)&d_par_sched[1u]) >= n_par_funcs &&
                 (!d_heavy_armed || *((volatile uint32_t*)&d_heavy_armed[3]) >= rem_solo)) {
                 uint32_t any_m = 0u;
                 for (uint32_t w = 0u; w < (PAR_MAX_FUNCS >> 5); w++) any_m |= *((volatile uint32_t*)&d_par_sched[2u + w]);
-                if (!any_m) break;
+                if (!any_m) { if (bulk_lock) atomicExch(bulk_lock, 0u); break; }
+                if (bulk_lock) atomicExch(bulk_lock, 0u);
                 continue; // grab remaining chunk right away!
             }
+            if (bulk_lock) atomicExch(bulk_lock, 0u);
             __nanosleep(2048u);
             continue;
         }
@@ -4338,15 +4454,20 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         first_primary = false;
 
         uint32_t jid = d_sorted_job_idx ? d_sorted_job_idx[fslot] : fslot;
+        if (debug_sched) printf("[PARSE-SCHED] claim fslot=%u jid=%u\\n", fslot, jid);
         if (d_job_par_id) {
             if (use_cas_claim) {
                 if (*((volatile uint32_t*)&d_job_par_id[jid]) != UINT32_MAX ||
                     atomicCAS(&d_job_par_id[jid], UINT32_MAX, 0xFFFFFFFBu) != UINT32_MAX) {
+                    if (debug_sched) printf("[PARSE-SCHED] skip fslot=%u jid=%u claim=0x%x\\n", fslot, jid, d_job_par_id[jid]);
                     if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
+                    if (bulk_lock) atomicExch(bulk_lock, 0u);
                     continue;
                 }
             } else if (d_job_par_id[jid] != UINT32_MAX) {
+                if (debug_sched) printf("[PARSE-SCHED] skip fslot=%u jid=%u claim=0x%x\\n", fslot, jid, d_job_par_id[jid]);
                 if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
+                if (bulk_lock) atomicExch(bulk_lock, 0u);
                 continue;
             }
         }
@@ -4358,9 +4479,46 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
         }
         if (is_first_arm && d_heavy_armed) atomicAdd(d_heavy_armed, 1u);
 
-        run_full_func(jid, nullptr);
+        if (debug_sched) {
+            printf("[PARSE-SCHED] run fslot=%u jid=%u ir_bump_before=%u scratch_wid=%u\\n",
+                   fslot, jid, *d_ir_bump, wid);
+        }
+        if (debug_serialize_funcs && d_sm_heavy) {
+            uint32_t* lock = d_sm_heavy + 260u;
+            while (atomicCAS(lock, 0u, 1u) != 0u) __nanosleep(256u);
+            run_full_func(jid, nullptr);
+            __threadfence();
+            atomicExch(lock, 0u);
+        } else {
+            run_full_func(jid, nullptr);
+        }
+        if (debug_sched) printf("[PARSE-SCHED] done fslot=%u jid=%u err=%d ir_bump_after=%u\\n",
+                                fslot, jid, d_jobs[jid].error_code, *d_ir_bump);
         if (is_heavy) atomicSub(&d_sm_heavy[smid], 1u);
+        if (bulk_lock) { __threadfence(); atomicExch(bulk_lock, 0u); }
     }
+}
+
+// Diagnostic-only function-name resolver. Uses the same tagged string-offset rules as device codegen.
+__global__ void k_arch_d_debug_func_name(
+    TokenStreamSoA ts,
+    TuEnv* __restrict__ d_envs,
+    FuncJob* __restrict__ d_jobs,
+    uint32_t jid,
+    char* __restrict__ out,
+    uint32_t out_cap)
+{
+    if (blockIdx.x != 0u || threadIdx.x != 0u || out_cap == 0u) return;
+    out[0] = '\0';
+    const FuncJob& fj = d_jobs[jid];
+    TuEnv& env = d_envs[fj.tu_id];
+    if (fj.sym_id >= env.num_syms) return;
+    const SymRec& sym = env.syms[fj.sym_id];
+    const char* name = tu_str_ptr(env, ts.d_src, sym.name_off);
+    uint32_t n = sym.name_len;
+    if (n >= out_cap) n = out_cap - 1u;
+    for (uint32_t i = 0; i < n; ++i) out[i] = name[i];
+    out[n] = '\0';
 }
 
 // Kernel D1b: 32-Lane Warp-Parallel Global Post-IR Dead `static inline` Pruning across ALL 82 SMs!
@@ -4852,7 +5010,7 @@ struct DevBuf {
         return (T*)ptr;
     }
     void release() {
-        if (ptr) { cudaFree(ptr); ptr = nullptr; cap = 0; }
+        if (ptr) { CUDA_CHECK(cudaFree(ptr)); ptr = nullptr; cap = 0; }
     }
 };
 
@@ -4875,12 +5033,42 @@ struct ArchDPool {
     DevBuf lean_buf, lean_stats;
     cudaEvent_t ev0 = nullptr, ev1 = nullptr;
 
+    // Diagnostic only: dump every pooled device allocation so a reported GPU
+    // faulting address can be attributed to a specific pool (or to none of them).
+    void dump_all(const char* tag) const {
+        const DevBuf* all[] = {
+            &types, &fields, &params, &syms, &shash, &thash,
+            &rodata, &data, &drelocs, &synth, &envs,
+            &csecs, &cdata, &asm_text,
+            &raw_jobs, &fcnt, &foff, &decl_scratches, &deferred_decls, &deferred_structs, &deferred_inits,
+            &def_claimed, &live_def_idx, &slow_structs, &pend_a, &pend_b,
+            &giant_tus, &tu_giant_idx, &pre_items, &pre_cnts,
+            &jobs, &raw_flat_jobs, &job_alive, &front_a, &front_b, &live_cnt, &live_off,
+            &keys_in, &keys_out, &vals_in, &vals_out,
+            &ir_arena, &meta, &bumps, &scratches,
+            &ir_to_byte, &code_arena, &reloc_arena,
+            &elf_out, &elf_szs, &elf_offs, &sym_map, &elf_buf, &cub_tmp,
+            &mini_cnts, &mini_offs, &mini_funcs, &mini_aliases, &mini_ops, &mini_strs, &mini_asms,
+            &parse_trace, &opt_trace, &sm_heavy, &pch_memo,
+            &par_funcs, &par_chunks, &job_par_id, &par_ctrl, &par_fallback, &par_sched,
+            &icf_ht, &icf_keys, &icf_canon, &icf_has_dup, &icf_ok, &icf_fb, &icf_stats,
+            &lean_buf, &lean_stats
+        };
+        for (const DevBuf* b : all) {
+            if (!b->ptr) continue;
+            std::fprintf(stderr, "[PARSE-POOL-DUMP] %s ptr=%p end=%p size=%zu\n",
+                         tag, b->ptr, (const void*)((const char*)b->ptr + b->cap), b->cap);
+        }
+    }
+
     void init_events() {
         if (!ev0) {
             CUDA_CHECK(cudaEventCreate(&ev0));
+#ifndef GPUCC_USE_HIP
             cudaFuncSetAttribute((const void*)k_arch_d_decl_pass, cudaFuncAttributePreferredSharedMemoryCarveout, 50);
             cudaFuncSetAttribute((const void*)k_arch_d_decl_deferred_inits, cudaFuncAttributePreferredSharedMemoryCarveout, 50);
             cudaFuncSetAttribute((const void*)k_arch_d_decl_deferred_structs_fast, cudaFuncAttributePreferredSharedMemoryCarveout, 50);
+#endif
             gpu_prefer_max_l1(k_arch_d_decl_deferred_structs);
             gpu_prefer_max_l1(k_arch_d_decl_deferred_structs_slow);
             gpu_prefer_max_l1(k_classify_const_eval);
@@ -4918,8 +5106,8 @@ struct ArchDPool {
         icf_ht.release(); icf_keys.release(); icf_canon.release();
         icf_has_dup.release(); icf_ok.release(); icf_fb.release(); icf_stats.release();
         lean_buf.release(); lean_stats.release();
-        if (ev0) { cudaEventDestroy(ev0); ev0 = nullptr; }
-        if (ev1) { cudaEventDestroy(ev1); ev1 = nullptr; }
+        if (ev0) { CUDA_CHECK(cudaEventDestroy(ev0)); ev0 = nullptr; }
+        if (ev1) { CUDA_CHECK(cudaEventDestroy(ev1)); ev1 = nullptr; }
     }
 };
 
@@ -5041,7 +5229,9 @@ void gpu_build_multi_pch(
     ArchDPool& P = g_arch_d_pool;
     static bool s_pch_decl_attr_set = false;
     if (!s_pch_decl_attr_set) {
+#ifndef GPUCC_USE_HIP
         cudaFuncSetAttribute((const void*)k_arch_d_decl_pass, cudaFuncAttributePreferredSharedMemoryCarveout, 50);
+#endif
         gpu_prefer_max_l1(k_arch_d_decl_deferred_structs);
         s_pch_decl_attr_set = true;
     }
@@ -5103,7 +5293,7 @@ void gpu_build_multi_pch(
         fprintf(stderr, "[TRACE-PCH-SPLIT] alloc=%.2fms | 3A=%.2fms | 3B-Struct=%.2fms(n=%u) | 3B-Func=%.2fms(n=%u)\n",
                 alloc_ms, m3a, m3s, h_cnts[1], m3f, h_cnts[0]);
         fflush(stderr);
-        cudaEventDestroy(pe0); cudaEventDestroy(pe1); cudaEventDestroy(pe2); cudaEventDestroy(pe3);
+        CUDA_CHECK(cudaEventDestroy(pe0)); CUDA_CHECK(cudaEventDestroy(pe1)); CUDA_CHECK(cudaEventDestroy(pe2)); CUDA_CHECK(cudaEventDestroy(pe3));
     }
     k_tag_pch_env_offsets<<<K, 256>>>(
         (TuEnv*)out_pch.d_pch_envs, (FuncJob*)out_pch.d_pch_raw_jobs, out_pch.d_pch_fcnt, K, P_JOBS);
@@ -5116,7 +5306,7 @@ void gpu_build_multi_pch(
     }
     // Defer copying 40-50MB pch_ts.d_src to host until rare Full-GAS fallback actually needs it (0ms on 100% of builds!)
     out_pch.h_pch_src.clear();
-    cudaFree(d_ptus);
+    CUDA_CHECK(cudaFree(d_ptus));
 
     out_pch.num_pchs     = K;
     out_pch.pch_max_jobs = P_JOBS;
@@ -5131,12 +5321,12 @@ void gpu_build_multi_pch(
 }
 
 void gpu_release_multi_pch(GpuPchContext& p) {
-    if (p.pch_ts.d_src) cudaFree(p.pch_ts.d_src);
+    if (p.pch_ts.d_src) CUDA_CHECK(cudaFree(p.pch_ts.d_src));
     if (p.pch_ts.d_kind) {
-        cudaFree(p.pch_ts.d_kind); cudaFree(p.pch_ts.d_off); cudaFree(p.pch_ts.d_len); cudaFree(p.pch_ts.d_val);
-        cudaFree(p.pch_ts.d_flags); cudaFree(p.pch_ts.d_match); cudaFree(p.pch_ts.d_depth); cudaFree(p.pch_ts.d_line);
+        CUDA_CHECK(cudaFree(p.pch_ts.d_kind)); CUDA_CHECK(cudaFree(p.pch_ts.d_off)); CUDA_CHECK(cudaFree(p.pch_ts.d_len)); CUDA_CHECK(cudaFree(p.pch_ts.d_val));
+        CUDA_CHECK(cudaFree(p.pch_ts.d_flags)); CUDA_CHECK(cudaFree(p.pch_ts.d_match)); CUDA_CHECK(cudaFree(p.pch_ts.d_depth)); CUDA_CHECK(cudaFree(p.pch_ts.d_line));
     }
-    if (p.d_slab_types) cudaFree(p.d_slab_types);
+    if (p.d_slab_types) CUDA_CHECK(cudaFree(p.d_slab_types));
     p.d_pch_envs = nullptr; p.d_pch_raw_jobs = nullptr; p.d_pch_fcnt = nullptr;
     p.d_slab_types = nullptr; p.d_slab_fields = nullptr; p.d_slab_params = nullptr; p.d_slab_syms = nullptr;
     p.d_slab_shash = nullptr; p.d_slab_thash = nullptr; p.d_slab_rodata = nullptr; p.d_slab_data = nullptr;
@@ -5338,7 +5528,9 @@ void gpu_run_backend_arch_d(
     {
         static bool s_carveout_set = false;
         if (!s_carveout_set) {
+#ifndef GPUCC_USE_HIP
             cudaFuncSetAttribute((const void*)k_arch_d_decl_deferred_structs_fast, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+#endif
             s_carveout_set = true;
         }
     }
@@ -5461,8 +5653,8 @@ void gpu_run_backend_arch_d(
                     it[0], it[1], iname, it[3], it[4] >> 8, it[4] & 0xFFu, it[5] >> 8, it[5] & 0xFFu, it[6]);
         }
         fflush(stderr);
-        cudaEventDestroy(de_cl); cudaEventDestroy(de_pre); cudaEventDestroy(de_3a); cudaEventDestroy(de_3sf); cudaEventDestroy(de_3ss);
-        cudaEventDestroy(de_3s); cudaEventDestroy(de_3f); cudaEventDestroy(de_3i);
+        CUDA_CHECK(cudaEventDestroy(de_cl)); CUDA_CHECK(cudaEventDestroy(de_pre)); CUDA_CHECK(cudaEventDestroy(de_3a)); CUDA_CHECK(cudaEventDestroy(de_3sf)); CUDA_CHECK(cudaEventDestroy(de_3ss));
+        CUDA_CHECK(cudaEventDestroy(de_3s)); CUDA_CHECK(cudaEventDestroy(de_3f)); CUDA_CHECK(cudaEventDestroy(de_3i));
     }
 
     uint32_t raw_total = total_funcs;
@@ -5476,9 +5668,9 @@ void gpu_run_backend_arch_d(
 
     cudaEvent_t se_0, se_1, se_2, se_2f, se_3, se_4, se_5, se_6, se_c1, se_c2;
     if (tr) {
-        cudaEventCreate(&se_0); cudaEventCreate(&se_1); cudaEventCreate(&se_2); cudaEventCreate(&se_2f);
-        cudaEventCreate(&se_3); cudaEventCreate(&se_4); cudaEventCreate(&se_5);
-        cudaEventCreate(&se_6); cudaEventCreate(&se_c1); cudaEventCreate(&se_c2);
+        CUDA_CHECK(cudaEventCreate(&se_0)); CUDA_CHECK(cudaEventCreate(&se_1)); CUDA_CHECK(cudaEventCreate(&se_2)); CUDA_CHECK(cudaEventCreate(&se_2f));
+        CUDA_CHECK(cudaEventCreate(&se_3)); CUDA_CHECK(cudaEventCreate(&se_4)); CUDA_CHECK(cudaEventCreate(&se_5));
+        CUDA_CHECK(cudaEventCreate(&se_6)); CUDA_CHECK(cudaEventCreate(&se_c1)); CUDA_CHECK(cudaEventCreate(&se_c2));
     }
     int bfs_iters = 0;
     uint32_t bfs_alive = 0;
@@ -5660,12 +5852,12 @@ void gpu_run_backend_arch_d(
     prof.gpu_func_sort_ms = fms;
     if (tr) {
         float m1=0, m2=0, m2f=0, m3=0, m4=0, m5=0, m6=0, mc1=0, mc2=0, mc3=0;
-        cudaEventElapsedTime(&m1, se_0, se_1); cudaEventElapsedTime(&m2, se_1, se_2);
-        cudaEventElapsedTime(&m2f, se_2, se_2f);
-        cudaEventElapsedTime(&m3, se_2f, se_3); cudaEventElapsedTime(&m4, se_3, se_4);
-        cudaEventElapsedTime(&m5, se_4, se_5); cudaEventElapsedTime(&m6, se_5, se_6);
-        cudaEventElapsedTime(&mc1, se_2f, se_c1); cudaEventElapsedTime(&mc2, se_c1, se_c2);
-        cudaEventElapsedTime(&mc3, se_c2, se_3);
+        CUDA_CHECK(cudaEventElapsedTime(&m1, se_0, se_1)); CUDA_CHECK(cudaEventElapsedTime(&m2, se_1, se_2));
+        CUDA_CHECK(cudaEventElapsedTime(&m2f, se_2, se_2f));
+        CUDA_CHECK(cudaEventElapsedTime(&m3, se_2f, se_3)); CUDA_CHECK(cudaEventElapsedTime(&m4, se_3, se_4));
+        CUDA_CHECK(cudaEventElapsedTime(&m5, se_4, se_5)); CUDA_CHECK(cudaEventElapsedTime(&m6, se_5, se_6));
+        CUDA_CHECK(cudaEventElapsedTime(&mc1, se_2f, se_c1)); CUDA_CHECK(cudaEventElapsedTime(&mc2, se_c1, se_c2));
+        CUDA_CHECK(cudaEventElapsedTime(&mc3, se_c2, se_3));
         uint32_t st[4] = {};
         CUDA_CHECK(cudaMemcpy(st, d_bumps + 11, sizeof(uint32_t) * 4, cudaMemcpyDeviceToHost));
         char sfn[96] = "-";
@@ -5682,9 +5874,9 @@ void gpu_run_backend_arch_d(
         fprintf(stderr, "[TRACE] Sort done (%.2fms [comp+seed=%.2f bfs=%.2f(it=%d,vis=%u) lazy3Bf=%.2f(n=%u/%u) cls=%.2f(f=%.2f ev=%.2f i4=%.2f c0=%u fnd=%u slow=%uKclk@tu=%u:%s(t=%u)) prune=%.2f compLive=%.2f rsort=%.2f] raw=%u live=%u)\n",
                 fms, m1, m2, bfs_iters, bfs_alive, m2f, n_live_def, h_n_def_pre, m3, mc1, mc2, mc3, n_const_cands, n_const_found, st[0], st[1], sfn, st[3], m4, m5, m6, raw_total, total_funcs);
         fflush(stderr);
-        cudaEventDestroy(se_0); cudaEventDestroy(se_1); cudaEventDestroy(se_2); cudaEventDestroy(se_2f);
-        cudaEventDestroy(se_3); cudaEventDestroy(se_4); cudaEventDestroy(se_5);
-        cudaEventDestroy(se_6); cudaEventDestroy(se_c1); cudaEventDestroy(se_c2);
+        CUDA_CHECK(cudaEventDestroy(se_0)); CUDA_CHECK(cudaEventDestroy(se_1)); CUDA_CHECK(cudaEventDestroy(se_2)); CUDA_CHECK(cudaEventDestroy(se_2f));
+        CUDA_CHECK(cudaEventDestroy(se_3)); CUDA_CHECK(cudaEventDestroy(se_4)); CUDA_CHECK(cudaEventDestroy(se_5));
+        CUDA_CHECK(cudaEventDestroy(se_6)); CUDA_CHECK(cudaEventDestroy(se_c1)); CUDA_CHECK(cudaEventDestroy(se_c2));
     }
 
     // Clear sym_hash_ro right before ParseIR (Sort/ConstEval benefited from L1-cached read-only sym_hash!)
@@ -5723,6 +5915,7 @@ void gpu_run_backend_arch_d(
 
     // Multi-warp-per-block (2 warps/block x 8-10 blocks/SM = 16-20 warps/SM across 82 SMs!)
     // Always set SMEM carveout >= 50% (64KB SMEM / 64KB L1D) before ParseIR (immune to ArchDPool::release_all() -> init_events() reset!)
+#ifndef GPUCC_USE_HIP
     int parse_carveout = 50;
     if (const char* cv_env = getenv("GPUCC_PARSE_CARVEOUT")) {
         int v = atoi(cv_env);
@@ -5732,6 +5925,7 @@ void gpu_run_backend_arch_d(
                          cudaFuncAttributePreferredSharedMemoryCarveout, parse_carveout);
     cudaFuncSetAttribute((const void*)k_arch_d_parse_to_ir<true, true>,
                          cudaFuncAttributePreferredSharedMemoryCarveout, parse_carveout);
+#endif
     uint32_t parse_wps = 20u;
     if (const char* wps_env = getenv("GPUCC_PARSE_WPS")) {
         int v = atoi(wps_env);
@@ -5923,8 +6117,24 @@ void gpu_run_backend_arch_d(
         uint32_t total_w = total_funcs + n_par_chunks;
         uint32_t main_workers = (total_w < max_parse_w) ? total_w : max_parse_w;
         if (main_workers < 2u) main_workers = 2u;
-        uint32_t main_blocks = (main_workers + 1u) >> 1;
-        uint32_t need_sc = main_blocks * 2u * parse_lpw;
+        if (const char* mw_env = getenv("GPUCC_PARSE_MAX_WORKERS")) {
+            int v = atoi(mw_env);
+            if (v >= 1 && v <= (int)max_parse_w && (uint32_t)v < main_workers) main_workers = (uint32_t)v;
+        }
+        const bool single_warp = getenv("GPUCC_PARSE_SINGLE_WARP") != nullptr;
+        const uint32_t parse_warps_per_block = single_warp ? 1u : 2u;
+        const uint32_t parse_block_threads = 32u * parse_warps_per_block;
+        auto parse_blocks_for = [&](uint32_t workers) {
+            return (workers + parse_warps_per_block - 1u) / parse_warps_per_block;
+        };
+        uint32_t main_blocks = parse_blocks_for(main_workers);
+        if (const char* gb_env = getenv("GPUCC_PARSE_GRID_BLOCKS")) {
+            int v = atoi(gb_env);
+            if (v >= 1 && v <= (int)main_blocks) main_blocks = (uint32_t)v;
+        }
+        const bool single_worker = getenv("GPUCC_PARSE_SINGLE_WORKER") != nullptr;
+        if (single_worker) main_blocks = 1u;
+        uint32_t need_sc = main_blocks * parse_warps_per_block * parse_lpw;
         if (need_sc > scratch_cnt * parse_lpw) {
             d_scratches = P.scratches.ensure<FuncScratch>(need_sc);
         }
@@ -5938,37 +6148,301 @@ void gpu_run_backend_arch_d(
             int v = atoi(sd_env);
             if (v >= 0 && v <= (int)SOLO_MAX_ITEMS) solo_drain_cap = (uint32_t)v;
         }
+        const bool disable_solo_queue = getenv("GPUCC_PARSE_DISABLE_SOLO_QUEUE") != nullptr;
         uint32_t drain_lim = (n_solo_total < solo_drain_cap) ? n_solo_total : solo_drain_cap;
         uint32_t skel_need = (n_par_funcs > 0u) ? ((n_par_funcs < (max_solo_sms >> 2)) ? n_par_funcs : (max_solo_sms >> 2)) : 0u;
         if (skel_need == 0u && n_par_funcs > 0u) skel_need = 1u;
         uint32_t want_solo = (drain_lim > skel_need) ? drain_lim : skel_need;
-        uint32_t n_solo_cap = (main_blocks >= sm_cnt * 2u && max_solo_sms > 0u)
+        uint32_t n_solo_cap = (!single_worker && !single_warp && main_blocks >= sm_cnt * 2u && max_solo_sms > 0u)
                               ? ((want_solo < max_solo_sms) ? want_solo : max_solo_sms)
                               : 0u;
         if (n_solo_cap == 0u) drain_lim = 0u;
 
+        uint32_t debug_bulk_limit = UINT32_MAX;
+        if (const char* bl_env = getenv("GPUCC_PARSE_BULK_LIMIT")) {
+            int v = atoi(bl_env);
+            if (v >= 0) debug_bulk_limit = (uint32_t)v;
+        }
+        uint32_t debug_bulk_worker = UINT32_MAX;
+        if (const char* bw_env = getenv("GPUCC_PARSE_BULK_WORKER")) {
+            int v = atoi(bw_env);
+            if (v >= 0) debug_bulk_worker = (uint32_t)v;
+        }
+        if (getenv("GPUCC_PARSE_DEBUG") != nullptr) {
+            fprintf(stderr, "[PARSE-DEBUG] bulk_worker_selector=%u env=%s\\n",
+                    debug_bulk_worker,
+                    getenv("GPUCC_PARSE_BULK_WORKER") ? getenv("GPUCC_PARSE_BULK_WORKER") : "<unset>");
+            fflush(stderr);
+        }
+        uint32_t debug_phase1_jid = UINT32_MAX;
+        if (const char* pj_env = getenv("GPUCC_PARSE_PHASE1_JID")) {
+            int v = atoi(pj_env);
+            if (v >= 0 && v < (int)total_funcs) debug_phase1_jid = (uint32_t)v;
+        }
+        if (getenv("GPUCC_PARSE_DEBUG") != nullptr) {
+            // Host-side only: print every device buffer the parse kernel receives so a
+            // faulting address can be attributed to one allocation by subtraction.
+            // No device code changes, so codegen and frames are unperturbed.
+            fprintf(stderr, "[PARSE-PTR] ts_src=%p pch_src=%p vals_out=%p job_par_id=%p solo_ids=%p par_sched=%p def_static=%p par_ctrl=%p sm_heavy=%p heavy_armed=%p funcs=%u\n",
+                    (void*)ts.d_src, (void*)pch_ts.d_src, (void*)d_vals_out, (void*)d_job_par_id,
+                    (void*)d_solo_ids, (void*)d_par_sched, (void*)d_def_static, (void*)d_par_ctrl,
+                    (void*)d_sm_heavy, (void*)d_heavy_armed, total_funcs);
+            fflush(stderr);
+        }
         auto launch_parse = [&](uint32_t grid_n, uint32_t bdim, uint32_t phase, const uint32_t* fb_ptr, uint32_t n_fb) {
             if (grid_n == 0) return;
             uint32_t p_lpw = (phase == 1u) ? parse_lpw : 1u;
             uint32_t cas_cl = (phase == 1u && enable_dual_lean) ? 1u : 0u;
+            const bool debug_parse = getenv("GPUCC_PARSE_DEBUG") != nullptr;
+#ifdef GPUCC_PARSE_BC
+            uint64_t* h_parse_bc = nullptr;
+            uint64_t* d_parse_bc = nullptr;
+            uint32_t* h_parse_bc_count = nullptr;
+            uint32_t* d_parse_bc_count = nullptr;
+            if (debug_parse) {
+#if defined(GPUCC_USE_HIP)
+                GPU_CHECK(hipHostMalloc((void**)&h_parse_bc, 16384u * sizeof(uint64_t), hipHostMallocMapped));
+                GPU_CHECK(hipHostMalloc((void**)&h_parse_bc_count, sizeof(uint32_t), hipHostMallocMapped));
+                GPU_CHECK(hipHostGetDevicePointer((void**)&d_parse_bc, h_parse_bc, 0));
+                GPU_CHECK(hipHostGetDevicePointer((void**)&d_parse_bc_count, h_parse_bc_count, 0));
+                GPU_CHECK(hipMemcpyToSymbol(g_parse_bc_records, &d_parse_bc, sizeof(d_parse_bc), 0, hipMemcpyHostToDevice));
+                GPU_CHECK(hipMemcpyToSymbol(g_parse_bc_count, &d_parse_bc_count, sizeof(d_parse_bc_count), 0, hipMemcpyHostToDevice));
+#else
+                GPU_CHECK(cudaHostAlloc((void**)&h_parse_bc, 16384u * sizeof(uint64_t), cudaHostAllocMapped));
+                GPU_CHECK(cudaHostAlloc((void**)&h_parse_bc_count, sizeof(uint32_t), cudaHostAllocMapped));
+                GPU_CHECK(cudaHostGetDevicePointer((void**)&d_parse_bc, h_parse_bc, 0));
+                GPU_CHECK(cudaHostGetDevicePointer((void**)&d_parse_bc_count, h_parse_bc_count, 0));
+                GPU_CHECK(cudaMemcpyToSymbol(g_parse_bc_records, &d_parse_bc, sizeof(d_parse_bc), 0, cudaMemcpyHostToDevice));
+                GPU_CHECK(cudaMemcpyToSymbol(g_parse_bc_count, &d_parse_bc_count, sizeof(d_parse_bc_count), 0, cudaMemcpyHostToDevice));
+#endif
+                *h_parse_bc_count = 0;
+                for (uint32_t i = 0; i < 16384u; ++i) h_parse_bc[i] = 0;
+            } else {
+#if defined(GPUCC_USE_HIP)
+                GPU_CHECK(hipMemcpyToSymbol(g_parse_bc_records, &d_parse_bc, sizeof(d_parse_bc), 0, hipMemcpyHostToDevice));
+                GPU_CHECK(hipMemcpyToSymbol(g_parse_bc_count, &d_parse_bc_count, sizeof(d_parse_bc_count), 0, hipMemcpyHostToDevice));
+#else
+                GPU_CHECK(cudaMemcpyToSymbol(g_parse_bc_records, &d_parse_bc, sizeof(d_parse_bc), 0, cudaMemcpyHostToDevice));
+                GPU_CHECK(cudaMemcpyToSymbol(g_parse_bc_count, &d_parse_bc_count, sizeof(d_parse_bc_count), 0, cudaMemcpyHostToDevice));
+#endif
+            }
+            if (debug_parse) {
+                fprintf(stderr, "[PARSE-BC] pools: ir=%p scratch=%p bumps=%p meta=%p jobs=%p envs=%p par_funcs=%p par_chunks=%p ptr=%p ir_cap=%u scratch_cap=%zu\n",
+                        (void*)d_ir_arena, (void*)d_scratches, (void*)d_bumps, (void*)d_meta,
+                        (void*)d_jobs, (void*)d_envs, (void*)d_par_funcs, (void*)d_par_chunks, (void*)d_ptr,
+                        (unsigned)IR_ARENA_CAP, P.scratches.cap);
+                fflush(stderr);
+            }
+#endif
+            if (debug_parse) {
+                fprintf(stderr, "[PARSE-DEBUG] variant=%s grid=%u block=%u phase=%u funcs=%u chunks=%u par_funcs=%u scratch_bytes=%zu scratch_needed=%zu lpw=%u cas=%u solo=%u solo_cap=%u drain=%u fallback=%u ir_cap=%u dual_lean=%u\n",
+                        use_kern_parse ? "kernel" : "c99", grid_n, bdim, phase, total_funcs, n_par_chunks, n_par_funcs,
+                        P.scratches.cap, (size_t)grid_n * ((bdim + 31u) / 32u) * p_lpw * sizeof(FuncScratch),
+                        p_lpw, cas_cl, n_solo_total, n_solo_cap, drain_lim, n_fb, IR_ARENA_CAP, (unsigned)enable_dual_lean);
+                fflush(stderr);
+                GPU_CHECK(gpu_runtime::synchronize());
+                fprintf(stderr, "[PARSE-DEBUG] pre-launch synchronization passed\n");
+                fflush(stderr);
+            }
             if (use_kern_parse) {
                 k_arch_d_parse_to_ir<true, true><<<grid_n, bdim>>>(
                     ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
                     d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
                     sm_cnt, d_sm_heavy, d_heavy_armed, phase,
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
-                    d_job_par_id, d_solo_ids, n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
-                    d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr);
+                    d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
+                    d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
+                    (getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
+                    (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u,
+                    getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u,
+                    getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u,
+                    debug_bulk_limit,
+                    debug_bulk_worker,
+                    debug_phase1_jid);
             } else {
                 k_arch_d_parse_to_ir<false, false><<<grid_n, bdim>>>(
                     ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
                     d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
                     sm_cnt, d_sm_heavy, d_heavy_armed, phase,
                     d_par_funcs, n_par_funcs, d_par_chunks, n_par_chunks,
-                    d_job_par_id, d_solo_ids, n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
-                    d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr);
+                    d_job_par_id, d_solo_ids, disable_solo_queue ? 0u : n_solo_total, n_solo_cap, drain_lim, fb_ptr, n_fb, d_par_sched,
+                    d_def_static, d_par_ctrl + 9, p_lpw, cas_cl, d_ptr, UINT32_MAX,
+                    (getenv("GPUCC_PARSE_SCHED_DEBUG") != nullptr) ? 1u : 0u,
+                    (single_worker && getenv("GPUCC_PARSE_NO_OWNER") != nullptr) ? 1u : 0u,
+                    getenv("GPUCC_PARSE_SERIALIZE_FUNCS") != nullptr ? 1u : 0u,
+                    getenv("GPUCC_PARSE_SERIALIZE_BULK") != nullptr ? 1u : 0u,
+                    debug_bulk_limit,
+                    debug_bulk_worker,
+                    debug_phase1_jid);
+            }
+            if (debug_parse) {
+                GPU_CHECK(gpu_runtime::last_error());
+                fprintf(stderr, "[PARSE-DEBUG] launch accepted; synchronizing\n");
+                fflush(stderr);
+                const auto parse_sync_err = gpu_runtime::synchronize();
+                if (parse_sync_err != gpu_runtime::success) {
+                    fprintf(stderr, "[PARSE-BC] parser sync failed: %s\n", gpu_runtime::error_string(parse_sync_err));
+#ifdef GPUCC_PARSE_BC
+                    uint32_t n_bc = *h_parse_bc_count < 16384u ? *h_parse_bc_count : 16384u;
+                    fprintf(stderr, "[PARSE-BC] count=%u stored=%u\\n", *h_parse_bc_count, n_bc);
+                    for (uint32_t i = 0; i < n_bc; ++i)
+                        fprintf(stderr, "[PARSE-BC] %04u %016llx\\n", i, (unsigned long long)h_parse_bc[i]);
+#endif
+                    GPU_CHECK(parse_sync_err);
+                }
+                fprintf(stderr, "[PARSE-DEBUG] parser synchronization passed\n");
+                fflush(stderr);
+#ifdef GPUCC_PARSE_BC
+#if defined(GPUCC_USE_HIP)
+                GPU_CHECK(hipHostFree(h_parse_bc));
+                GPU_CHECK(hipHostFree(h_parse_bc_count));
+#else
+                GPU_CHECK(cudaFreeHost(h_parse_bc));
+                GPU_CHECK(cudaFreeHost(h_parse_bc_count));
+#endif
+#endif
             }
         };
+
+        if (const char* one_env = getenv("GPUCC_PARSE_DIRECT_JID")) {
+            int one = atoi(one_env);
+            if (one >= 0 && one < (int)total_funcs) {
+                uint32_t jid = (uint32_t)one;
+                fprintf(stderr, "[PARSE-DIRECT] launch jid=%u\\n", jid);
+                fflush(stderr);
+                if (use_kern_parse) {
+                    k_arch_d_parse_to_ir<true, true><<<1, 32>>>(
+                        ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
+                        d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
+                        sm_cnt, d_sm_heavy, d_heavy_armed, 1u,
+                        d_par_funcs, 0u, d_par_chunks, 0u,
+                        d_job_par_id, d_solo_ids, 0u, 0u, 0u, nullptr, 0u, d_par_sched,
+                        d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid,
+                        0u, 1u, 0u, 0u, UINT32_MAX, UINT32_MAX, UINT32_MAX);
+                } else {
+                    k_arch_d_parse_to_ir<false, false><<<1, 32>>>(
+                        ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
+                        d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
+                        sm_cnt, d_sm_heavy, d_heavy_armed, 1u,
+                        d_par_funcs, 0u, d_par_chunks, 0u,
+                        d_job_par_id, d_solo_ids, 0u, 0u, 0u, nullptr, 0u, d_par_sched,
+                        d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid,
+                        0u, 1u, 0u, 0u, UINT32_MAX, UINT32_MAX, UINT32_MAX);
+                }
+                GPU_CHECK(gpu_runtime::last_error());
+                GPU_CHECK(gpu_runtime::synchronize());
+                fprintf(stderr, "[PARSE-DIRECT] done jid=%u err=%d\\n", jid, d_jobs[jid].error_code);
+                fflush(stderr);
+                return;
+            }
+        }
+
+        const bool debug_jobs = getenv("GPUCC_PARSE_JOB_DEBUG") != nullptr;
+        if (debug_jobs) {
+            if (n_par_funcs != 0u || n_par_chunks != 0u || enable_dual_lean) {
+                fprintf(stderr, "[PARSE-JOB] unsupported diagnostic state: par_funcs=%u chunks=%u dual_lean=%u\n",
+                        n_par_funcs, n_par_chunks, (unsigned)enable_dual_lean);
+                return;
+            }
+            std::vector<uint32_t> h_sorted(total_funcs);
+            std::vector<uint32_t> h_claim(total_funcs);
+            std::vector<FuncJob> h_jobs(total_funcs);
+            if (total_funcs > 0u) {
+                GPU_CHECK(cudaMemcpy(h_sorted.data(), d_vals_out, sizeof(uint32_t) * total_funcs, cudaMemcpyDeviceToHost));
+                GPU_CHECK(cudaMemcpy(h_claim.data(), d_job_par_id, sizeof(uint32_t) * total_funcs, cudaMemcpyDeviceToHost));
+                GPU_CHECK(cudaMemcpy(h_jobs.data(), d_jobs, sizeof(FuncJob) * total_funcs, cudaMemcpyDeviceToHost));
+            }
+            char* d_debug_name = nullptr;
+            char h_debug_name[128];
+            GPU_CHECK(cudaMalloc((void**)&d_debug_name, sizeof(h_debug_name)));
+            uint32_t diag_slot = 0u;
+            for (uint32_t fslot = 0u; fslot < total_funcs; ++fslot) {
+                uint32_t jid = h_sorted[fslot];
+                if (jid >= total_funcs) {
+                    fprintf(stderr, "[PARSE-JOB] invalid sorted jid: slot=%u jid=%u funcs=%u\n", fslot, jid, total_funcs);
+                    return;
+                }
+                if (h_claim[jid] != UINT32_MAX) continue; // already handled by Lean/ICF/parallel planning
+                const FuncJob& fj = h_jobs[jid];
+                GPU_CHECK(cudaMemset(d_debug_name, 0, sizeof(h_debug_name)));
+                k_arch_d_debug_func_name<<<1, 1>>>(ts, d_envs, d_jobs, jid, d_debug_name, sizeof(h_debug_name));
+                GPU_CHECK(gpu_runtime::last_error());
+                GPU_CHECK(gpu_runtime::synchronize());
+                GPU_CHECK(cudaMemcpy(h_debug_name, d_debug_name, sizeof(h_debug_name), cudaMemcpyDeviceToHost));
+                h_debug_name[sizeof(h_debug_name) - 1u] = '\0';
+                fprintf(stderr,
+                        "[PARSE-JOB] begin diag=%u slot=%u jid=%u tu=%u sym=%u name=%s type=%u body=[%u,%u] tok_len=%u flags=0x%x\n",
+                        diag_slot, fslot, jid, fj.tu_id, fj.sym_id,
+                        h_debug_name[0] ? h_debug_name : "<unresolved>", fj.type_id,
+                        fj.body_start, fj.body_end, fj.tok_len, fj.func_flags);
+                fflush(stderr);
+                if (use_kern_parse) {
+                    k_arch_d_parse_to_ir<true, true><<<1, 32>>>(
+                        ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
+                        d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
+                        sm_cnt, d_sm_heavy, d_heavy_armed, 1u,
+                        d_par_funcs, 0u, d_par_chunks, 0u,
+                        d_job_par_id, d_solo_ids, 0u, 0u, 0u, d_par_fallback, 0u, d_par_sched,
+                        d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid);
+                } else {
+                    k_arch_d_parse_to_ir<false, false><<<1, 32>>>(
+                        ts, pch_ts, d_envs, d_jobs, d_vals_out, total_funcs,
+                        d_bumps, d_scratches, d_ir_arena, d_bumps + 1, IR_ARENA_CAP, d_meta,
+                        sm_cnt, d_sm_heavy, d_heavy_armed, 1u,
+                        d_par_funcs, 0u, d_par_chunks, 0u,
+                        d_job_par_id, d_solo_ids, 0u, 0u, 0u, d_par_fallback, 0u, d_par_sched,
+                        d_def_static, d_par_ctrl + 9, 1u, 0u, d_ptr, jid);
+                }
+                GPU_CHECK(gpu_runtime::last_error());
+                // Failure-path only diagnostic: if this launch faulted, print the base
+                // and byte size of every device pool so the reported faulting address
+                // can finally be attributed (open question #4 in the handoff). This is
+                // host-side and runs only AFTER the fault, so it cannot mask or perturb
+                // it -- unlike GPUCC_PARSE_DEBUG, which is known to mask the fault.
+                {
+                    const auto job_sync_err = gpu_runtime::synchronize();
+                    if (job_sync_err != gpu_runtime::success) {
+                        fprintf(stderr,
+                                "[PARSE-POOL] fault jid=%u ir_ops=%u ir_bytes=%zu scratch=%p scratch_bytes=%zu "
+                                "scratch_elem=%zu bump=%p meta=%p meta_bytes=%zu jobs=%p envs=%p ptr=%p "
+                                "vals_out=%p sm_heavy=%p ts_src=%p ts_kind=%p ts_off=%p ts_len=%p ts_val=%p "
+                                "ir_arena=%p par_ctrl=%p par_funcs=%p par_chunks=%p par_fallback=%p "
+                                "par_sched=%p def_static=%p solo_ids=%p job_par_id=%p heavy_armed=%p\n",
+                                jid, (unsigned)IR_ARENA_CAP, (size_t)IR_ARENA_CAP * sizeof(IrOp),
+                                (void*)d_scratches, P.scratches.cap, sizeof(FuncScratch),
+                                (void*)d_bumps, (void*)d_meta, (size_t)total_funcs * sizeof(IrFuncMeta),
+                                (void*)d_jobs, (void*)d_envs, (void*)d_ptr,
+                                (void*)d_vals_out, (void*)d_sm_heavy,
+                                (void*)ts.d_src, (void*)ts.d_kind, (void*)ts.d_off,
+                                (void*)ts.d_len, (void*)ts.d_val,
+                                (void*)d_ir_arena, (void*)d_par_ctrl, (void*)d_par_funcs,
+                                (void*)d_par_chunks, (void*)d_par_fallback,
+                                (void*)d_par_sched, (void*)d_def_static, (void*)d_solo_ids,
+                                (void*)d_job_par_id, (void*)d_heavy_armed);
+                        P.dump_all("fault");
+                        fflush(stderr);
+                        GPU_CHECK(job_sync_err);
+                    }
+                }
+                fprintf(stderr, "[PARSE-JOB] pass diag=%u jid=%u\n", diag_slot, jid);
+#ifdef GPUCC_STACK_PROBE
+                {
+                    unsigned long long h_base = 0ull, h_min = 0ull; unsigned int h_hits = 0u;
+                    if (hipMemcpyFromSymbol(&h_base, g_cc_sp_base, sizeof(h_base)) == hipSuccess &&
+                        hipMemcpyFromSymbol(&h_min,  g_cc_sp_min,  sizeof(h_min))  == hipSuccess &&
+                        hipMemcpyFromSymbol(&h_hits, g_cc_sp_hits, sizeof(h_hits)) == hipSuccess) {
+                        fprintf(stderr, "[PARSE-SP] jid=%u base=0x%llx min=0x%llx span=%lld hits=%u\n",
+                                jid, h_base, h_min, (long long)(h_base - h_min), h_hits);
+                    }
+                }
+#endif
+                fflush(stderr);
+                ++diag_slot;
+            }
+            fprintf(stderr, "[PARSE-JOB] serialized dispatch complete jobs=%u\n", diag_slot);
+            fflush(stderr);
+            GPU_CHECK(cudaFree(d_debug_name));
+        }
 
         // 4. FUSED Phase 1: Solo-SM Top-16 + Skeletons + Dynamic Parallel Chunks + Bulk!
         // When GPUCC_DUAL_LEAN=1, launch Upgraded Lean bottom-up on a concurrent non-blocking CUDA stream!
@@ -5986,16 +6460,16 @@ void gpu_run_backend_arch_d(
                 dual_lean_max_toks, 1u, d_bumps, d_lean_bail, d_lean_stats + 19u);
             CUDA_CHECK(cudaEventRecord(s_lean_done, s_lean_stream));
         }
-        launch_parse(main_blocks, 64u, 1u, d_par_fallback, 0u);
+        if (!debug_jobs) launch_parse(main_blocks, single_worker ? 32u : parse_block_threads, 1u, d_par_fallback, 0u);
         if (enable_dual_lean) {
             CUDA_CHECK(cudaStreamWaitEvent(0, s_lean_done, 0));
             uint32_t h_lean_bails = 0u;
             CUDA_CHECK(cudaMemcpy(&h_lean_bails, d_lean_stats + 19u, sizeof(uint32_t), cudaMemcpyDeviceToHost));
             if (h_lean_bails > 0u) {
                 CUDA_CHECK(cudaMemsetAsync(d_par_sched + 18u, 0, sizeof(uint32_t)));
-                uint32_t fb_blks = ((h_lean_bails + 1u) >> 1 < main_blocks) ? ((h_lean_bails + 1u) >> 1) : main_blocks;
+                uint32_t fb_blks = std::min(parse_blocks_for(h_lean_bails), main_blocks);
                 if (fb_blks < 1u) fb_blks = 1u;
-                launch_parse(fb_blks, 64u, 2u, d_lean_bail, h_lean_bails);
+                launch_parse(fb_blks, parse_block_threads, 2u, d_lean_bail, h_lean_bails);
             }
         }
         if (tr) CUDA_CHECK(cudaEventRecord(pe_main));
@@ -6009,9 +6483,9 @@ void gpu_run_backend_arch_d(
             uint32_t n_fb = (h_par_ctrl[6] < PAR_MAX_FUNCS) ? h_par_ctrl[6] : PAR_MAX_FUNCS;
             if (n_fb > 0) {
                 CUDA_CHECK(cudaMemsetAsync(d_par_sched + 18u, 0, sizeof(uint32_t)));
-                uint32_t fb_blks = ((n_fb + 1u) >> 1 < main_blocks) ? ((n_fb + 1u) >> 1) : main_blocks;
+                uint32_t fb_blks = std::min(parse_blocks_for(n_fb), main_blocks);
                 if (fb_blks < 1u) fb_blks = 1u;
-                launch_parse(fb_blks, 64u, 2u, d_par_fallback, n_fb);
+                launch_parse(fb_blks, parse_block_threads, 2u, d_par_fallback, n_fb);
             }
         }
 
@@ -6026,9 +6500,9 @@ void gpu_run_backend_arch_d(
             uint32_t n_icf_fb = h_icf_stats[2];
             if (n_icf_fb > 0u) {
                 CUDA_CHECK(cudaMemsetAsync(d_par_sched + 18u, 0, sizeof(uint32_t)));
-                uint32_t fb_blks = ((n_icf_fb + 1u) >> 1 < main_blocks) ? ((n_icf_fb + 1u) >> 1) : main_blocks;
+                uint32_t fb_blks = std::min(parse_blocks_for(n_icf_fb), main_blocks);
                 if (fb_blks < 1u) fb_blks = 1u;
-                launch_parse(fb_blks, 64u, 2u, d_icf_fb, n_icf_fb);
+                launch_parse(fb_blks, parse_block_threads, 2u, d_icf_fb, n_icf_fb);
             }
         }
         // 5c. 256-Thread-Per-Array Parallel Deferred Local Static Array Initializer (xbmdec/xpmdec/etc.)!
@@ -6043,14 +6517,19 @@ void gpu_run_backend_arch_d(
         if (tr) CUDA_CHECK(cudaEventRecord(pe_st));
 
         // 6. Warp-Parallel Global Post-IR Dead `static inline` Pruning across ALL 82 SMs!
+        const bool debug_post_ir = getenv("GPUCC_POST_IR_DEBUG") != nullptr;
+        if (debug_post_ir) { fprintf(stderr, "[POST-IR] seed launch\\n"); fflush(stderr); }
         k_post_ir_seed<<<num_tus, 128>>>(ts.d_src, d_tus, d_envs, d_jobs, num_tus);
+        if (debug_post_ir) { GPU_CHECK(gpu_runtime::last_error()); GPU_CHECK(gpu_runtime::synchronize()); fprintf(stderr, "[POST-IR] seed pass\\n"); fflush(stderr); }
         uint32_t mark_blocks = (total_funcs + 255u) / 256u;
         for (int iter = 0; iter < 64; iter++) {
             k_post_ir_scan<<<warp_blocks, 128>>>(
                 ts.d_src, d_envs, d_pch_envs_ptr, d_tu_pch_id, d_jobs, d_ir_arena, d_meta,
                 enable_icf ? d_icf_canon : nullptr, enable_icf ? d_icf_ok : nullptr, total_funcs);
+            if (debug_post_ir) { GPU_CHECK(gpu_runtime::last_error()); GPU_CHECK(gpu_runtime::synchronize()); fprintf(stderr, "[POST-IR] scan pass iter=%d\\n", iter); fflush(stderr); }
             CUDA_CHECK(cudaMemsetAsync(d_par_ctrl + 8, 0, sizeof(uint32_t)));
             k_post_ir_mark<<<mark_blocks, 256>>>(d_envs, d_jobs, total_funcs, d_par_ctrl + 8);
+            if (debug_post_ir) { GPU_CHECK(gpu_runtime::last_error()); GPU_CHECK(gpu_runtime::synchronize()); fprintf(stderr, "[POST-IR] mark pass iter=%d\\n", iter); fflush(stderr); }
             uint32_t h_chg = 0;
             CUDA_CHECK(cudaMemcpy(&h_chg, d_par_ctrl + 8, sizeof(uint32_t), cudaMemcpyDeviceToHost));
             if (!h_chg) break;
@@ -6058,7 +6537,9 @@ void gpu_run_backend_arch_d(
         if (enable_icf) {
             k_icf_mark_keep<<<icf_blocks, 256>>>(d_jobs, d_icf_canon, total_funcs);
         }
+        if (debug_post_ir) { fprintf(stderr, "[POST-IR] finalize launch\\n"); fflush(stderr); }
         k_post_ir_finalize<<<num_tus, 128>>>(d_tus, d_envs, d_jobs, d_meta, num_tus);
+        if (debug_post_ir) { GPU_CHECK(gpu_runtime::last_error()); GPU_CHECK(gpu_runtime::synchronize()); fprintf(stderr, "[POST-IR] finalize pass\\n"); fflush(stderr); }
     }
     CUDA_CHECK(cudaEventRecord(P.ev1));
     CUDA_CHECK(cudaEventSynchronize(P.ev1));
@@ -6073,8 +6554,8 @@ void gpu_run_backend_arch_d(
             CUDA_CHECK(cudaEventElapsedTime(&mst, pe_main, pe_st));     // Stitch + ICF verify
             CUDA_CHECK(cudaEventElapsedTime(&mpr, pe_st, P.ev1));       // Post-IR prune
         }
-        cudaEventDestroy(pe_plan); cudaEventDestroy(pe_skel);
-        cudaEventDestroy(pe_main); cudaEventDestroy(pe_st);
+        CUDA_CHECK(cudaEventDestroy(pe_plan)); CUDA_CHECK(cudaEventDestroy(pe_skel));
+        CUDA_CHECK(cudaEventDestroy(pe_main)); CUDA_CHECK(cudaEventDestroy(pe_st));
         ParseTraceRec pt{};
         CUDA_CHECK(cudaMemcpy(&pt, d_ptr, sizeof(ParseTraceRec), cudaMemcpyDeviceToHost));
         char fnm[96] = "?";
@@ -6091,10 +6572,13 @@ void gpu_run_backend_arch_d(
             }
         }
         int occ_blks = 0;
-        if (((compile_flags & CF_KERNEL_MODEL) == 0 && h_par_ctrl[5] == 0)) {
-            cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ_blks, k_arch_d_parse_to_ir<false, false>, 64, 0);
-        } else {
-            cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ_blks, k_arch_d_parse_to_ir<true, true>, 64, 0);
+        const auto occ_status = ((compile_flags & CF_KERNEL_MODEL) == 0 && h_par_ctrl[5] == 0)
+            ? cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ_blks, k_arch_d_parse_to_ir<false, false>, 64, 0)
+            : cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ_blks, k_arch_d_parse_to_ir<true, true>, 64, 0);
+        if (occ_status != gpu_runtime::success) {
+            fprintf(stderr, "[TRACE] ParseIR occupancy query failed: %s\n",
+                    gpu_runtime::error_string(occ_status));
+            occ_blks = -1;
         }
         fprintf(stderr, "[TRACE] ParseIR done (%.2fms [plan=%.2f skel=%.2f main=%.2f st=%.2f pr=%.2f] par=%u(sw=%u,if=%u,seq=%u) ch=%u fb=%u c99=%u occ=%d slow_fn=%uKclk@tu=%u:%s(%u toks -> %u ir))\n",
                 fms, mp, ms, mm, mst, mpr, h_par_ctrl[0], h_par_ctrl[2], h_par_ctrl[3], h_par_ctrl[4],
@@ -6403,8 +6887,8 @@ void gpu_run_backend_arch_d(
 
     cudaEvent_t ee_0, ee_1, ee_2, ee_3, ee_4;
     if (tr) {
-        cudaEventCreate(&ee_0); cudaEventCreate(&ee_1); cudaEventCreate(&ee_2);
-        cudaEventCreate(&ee_3); cudaEventCreate(&ee_4);
+        CUDA_CHECK(cudaEventCreate(&ee_0)); CUDA_CHECK(cudaEventCreate(&ee_1)); CUDA_CHECK(cudaEventCreate(&ee_2));
+        CUDA_CHECK(cudaEventCreate(&ee_3)); CUDA_CHECK(cudaEventCreate(&ee_4));
     }
     CUDA_CHECK(cudaEventRecord(P.ev0));
     if (tr) CUDA_CHECK(cudaEventRecord(ee_0));
@@ -6435,15 +6919,15 @@ void gpu_run_backend_arch_d(
     prof.gpu_elf_build_ms = fms;
     if (tr) {
         float e1=0, e2=0, e3=0, e4=0;
-        cudaEventElapsedTime(&e1, ee_0, ee_1);
-        cudaEventElapsedTime(&e2, ee_1, ee_2);
-        cudaEventElapsedTime(&e3, ee_2, ee_3);
-        cudaEventElapsedTime(&e4, ee_3, ee_4);
+        CUDA_CHECK(cudaEventElapsedTime(&e1, ee_0, ee_1));
+        CUDA_CHECK(cudaEventElapsedTime(&e2, ee_1, ee_2));
+        CUDA_CHECK(cudaEventElapsedTime(&e3, ee_2, ee_3));
+        CUDA_CHECK(cudaEventElapsedTime(&e4, ee_3, ee_4));
         fprintf(stderr, "[TRACE] ELF done (%.2fms [layout=%.2f scan+zero=%.2f emitMeta=%.2f emitFuncs=%.2f] elf_bytes=%.2fMB)\n",
                 fms, e1, e2, e3, e4, total_elf_bytes / (1024.0 * 1024.0));
         fflush(stderr);
-        cudaEventDestroy(ee_0); cudaEventDestroy(ee_1); cudaEventDestroy(ee_2);
-        cudaEventDestroy(ee_3); cudaEventDestroy(ee_4);
+        CUDA_CHECK(cudaEventDestroy(ee_0)); CUDA_CHECK(cudaEventDestroy(ee_1)); CUDA_CHECK(cudaEventDestroy(ee_2));
+        CUDA_CHECK(cudaEventDestroy(ee_3)); CUDA_CHECK(cudaEventDestroy(ee_4));
     }
 
     // Fast D2H (joins background cudaMallocHost if overlapped with GPU kernels -> 24.9 GB/s PCIe Gen4!)

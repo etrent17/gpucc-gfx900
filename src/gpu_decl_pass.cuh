@@ -3,6 +3,10 @@
 #include "gpu_types.cuh"
 #include "gpu_x86_enc.cuh"
 
+#ifdef GPUCC_PARSE_BC
+extern __device__ void parse_bc(uint64_t rec);
+#endif
+
 // ============================================================
 // Shared GPU C99 Type / Declarator / Const-Expr Parser
 // + Phase 3: Per-TU Top-Level Declaration & Function Worklist Pass
@@ -3775,9 +3779,19 @@ static __device__ __noinline__ uint32_t parse_declarator(
 static __device__ __noinline__ uint32_t parse_type_name(TokCursor& cur, TuEnv& env, int depth,
     const LocalTypedefTable* ltabs) {
     uint16_t fl = 0, al = 0;
+#ifdef GPUCC_PARSE_BC
+    parse_bc(0x1500000000000000ULL | ((uint64_t)cur.pos & 0x00ffffffffffffffULL));
+#endif
     uint32_t base = parse_type_specifiers(cur, env, fl, al, depth + 1, ltabs);
+#ifdef GPUCC_PARSE_BC
+    parse_bc(0x1600000000000000ULL | ((uint64_t)base & 0x00ffffffffffffffULL));
+#endif
     uint32_t dummy = UINT32_MAX;
-    return parse_declarator(cur, env, base, dummy, true, depth + 1, ltabs);
+    uint32_t tid = parse_declarator(cur, env, base, dummy, true, depth + 1, ltabs);
+#ifdef GPUCC_PARSE_BC
+    parse_bc(0x1700000000000000ULL | ((uint64_t)tid & 0x00ffffffffffffffULL));
+#endif
+    return tid;
 }
 
 // ============================================================
